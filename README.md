@@ -10,5 +10,6 @@ Put the exports in `data/raw/` (`ig_analytics.db`, `past_year_data_linkedin.xls`
 
 ```
 uv run radar-ingest   # writes the posts table to data/radar.db
+uv run radar-stats    # writes reach_stats and prints what works
 uv run pytest
 ```
