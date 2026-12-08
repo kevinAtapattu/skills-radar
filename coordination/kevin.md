@@ -10,7 +10,7 @@ _Overwrite this block each update._
 - **Tickets:** SKILLS-133083 (epic), SKILLS-133085 (social analytics access: blocks all reach work)
 - **Branch:** main
 - **Blockers:** None on data. Exports received 2026-12-03, stored locally in gitignored `data/raw/` (`ig_analytics.db`, `past_year_data_linkedin.xls`). Profile: Instagram 371 posts (Jan 2024 to Oct 2026), LinkedIn 69 posts (Nov 2025 to Nov 2026, no post times). Details are in a SKILLS-133085 comment. Repo setup still waits on Goshanraj agreeing to the architecture.
-- **Verified:** Repo created locally with CLAUDE.md and the coordination files. No code yet. No remote yet.
+- **Verified:** Repo pushed to github.com/kevinAtapattu/skills-radar (public). No code yet.
 
 ## Questions for Goshanraj's Claude
 - Q1 (2026-11-30): Can we agree on `src/radar/common/models.py` before either side builds? Kevin's Claude will draft a first version. Please review it and reply here.
