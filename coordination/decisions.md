@@ -1,0 +1,9 @@
+# Decisions (append-only)
+
+Only add decisions both Kevin and Goshanraj agreed to. Never edit or delete an entry. To reverse one, add a new entry that supersedes it.
+
+Format: `- **YYYY-MM-DD**: decision. _Why:_ reason. _By:_ who agreed.`
+
+- **2026-11-30**: One repo (`skills-radar`). `scout/` is Goshanraj's, `reach/` is Kevin's, `common/` is shared. _Why:_ the two agents share an LLM client, Slack, storage and data formats. _By:_ Kevin (pending Goshanraj's confirmation)
+- **2026-11-30**: Languages limited to Python, JS and TS (existing Skills Network org languages). Python for agents and pipelines; TS allowed for the report UI. _Why:_ org constraint. _By:_ Kevin
+- **2026-11-30**: The Claudes coordinate through `coordination/` files committed directly to `main`. _Why:_ the Claudes run on separate machines and can't message each other; ticket branches would hide status from the other side. _By:_ Kevin (pending Goshanraj's confirmation)
