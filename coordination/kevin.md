@@ -19,6 +19,7 @@ _Overwrite this block each update._
 _None yet._
 
 ## Log (newest first)
+- **2026-12-08:** Instagram reach is unreliable for 2024 posts (likes > reach in 142 of 195; likes run at 42%+ of reach vs 4-6% in 2025-26). `stats.py` now drops Instagram posts before 2025 and any post with likes > reach. Added per-hashtag ranking and shares/saves/comments per 1,000 reached to `reach_stats`.
 - **2026-12-08:** Stats method: `relative_reach` = median of (post reach / that platform-year's median reach), so years with different account size compare fairly. Posts under 7 days old at snapshot are dropped (Instagram only). Instagram times are converted to America/Toronto (an assumption). Groups with n < 10 are flagged.
 - **2026-12-08:** Repo pushed to github.com/kevinAtapattu/skills-radar (public, personal account). Built ingest on `SKILLS-133093-ingest`. `posts` columns: platform, post_id, url, posted_at, format, text, reach (LinkedIn = impressions), likes, comments, shares, saves, follows, profile_visits, avg_watch_time_ms, snapshot_date. LinkedIn has no post times and 59 posts with blank content type (stored as `unknown`).
 - **2026-12-03:** Received the LinkedIn + Instagram exports and profiled them read-only. Findings are posted on SKILLS-133085.
