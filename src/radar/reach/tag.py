@@ -45,10 +45,13 @@ def untagged(con):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, help="tag at most this many posts (newest first)")
-    args = parser.parse_args()
+    run(parser.parse_args().limit)
+
+
+def run(limit=None):
     system = PROMPT_FILE.read_text()
     with sqlite3.connect(DB) as con:
-        todo = untagged(con).head(args.limit)
+        todo = untagged(con).head(limit)
         print(f"Tagging {len(todo)} posts...")
         # Saved in chunks so a failure part-way keeps the work already paid for.
         for start in range(0, len(todo), CHUNK):
@@ -59,7 +62,7 @@ def main():
             rows.to_sql("post_tags", con, if_exists="append", index=False)
             con.commit()
             print(f"  saved {start + len(chunk)}/{len(todo)}")
-            if args.limit:
+            if limit:
                 for text, t in zip(chunk.text, tags.itertuples()):
                     print(f"- {' '.join(text.split())[:90]}\n  {t.topic} | {t.purpose} | {t.hook} | {t.cta}")
 

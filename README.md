@@ -9,12 +9,18 @@ Two AI agents that spot fast-rising tech topics and show what makes our posts re
 Put the exports in `data/raw/` (`ig_analytics.db`, `past_year_data_linkedin.xls`), then:
 
 ```
-uv run radar-ingest   # writes the posts table to data/radar.db
+uv run radar-ingest   # merges the exports (or any paths given) into the posts table in data/radar.db
 uv run radar-stats    # writes reach_stats and prints what works
 uv run --env-file .env radar-tag --limit 20   # LLM-tags untagged posts into post_tags
 uv run --env-file .env radar-ask "message"   # what the Slack bot would reply, from reach_stats + research notes
 uv run --env-file .env radar-research   # monthly: web-searches current LinkedIn/Instagram advice into data/platform_notes.md
 uv run pytest
+```
+
+Monthly, with new exports (adds new posts, updates old ones, tags only new posts, redoes research only if it's a month old):
+
+```
+uv run --env-file .env radar-refresh path/to/new_export.xls path/to/ig_analytics.db
 ```
 
 ## Secrets

@@ -88,8 +88,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exports", nargs="*", type=Path,
                         default=[RAW / "ig_analytics.db", RAW / "past_year_data_linkedin.xls"])
-    args = parser.parse_args()
-    new = combine(*map(load, args.exports))
+    run(parser.parse_args().exports)
+
+
+def run(exports):
+    new = combine(*map(load, exports))
     with sqlite3.connect(DB) as con:
         has_posts = con.execute("select 1 from sqlite_master where name = 'posts'").fetchone()
         old = pd.read_sql("select * from posts", con) if has_posts else new.iloc[:0]
