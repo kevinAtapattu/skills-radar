@@ -8,7 +8,8 @@ import pandas as pd
 from radar.common.llm import ask_json
 from radar.reach.ingest import DB
 
-PROMPT_FILE = Path("prompts/ask_v2.md")
+PROMPT_FILE = Path("prompts/ask_v3.md")
+NOTES_FILE = DB.parent / "platform_notes.md"
 SCHEMA = {
     "type": "object",
     "properties": {"reply": {"type": "string"}},
@@ -22,9 +23,14 @@ def stats_table(con):
     return pd.read_sql("select * from reach_stats where not (feature = 'hashtag' and low_confidence)", con)
 
 
+def build_prompt(message, con):
+    notes = NOTES_FILE.read_text() if NOTES_FILE.exists() else "None yet."
+    return (f"Our stats:\n{stats_table(con).to_csv(index=False)}\n"
+            f"Industry research:\n<research>\n{notes}\n</research>\n<message>\n{message}\n</message>")
+
+
 def answer(message, con):
-    prompt = f"Our stats:\n{stats_table(con).to_csv(index=False)}\n<message>\n{message}\n</message>"
-    return ask_json(PROMPT_FILE.read_text(), prompt, SCHEMA, effort="medium")["reply"]
+    return ask_json(PROMPT_FILE.read_text(), build_prompt(message, con), SCHEMA, effort="medium")["reply"]
 
 
 def main():

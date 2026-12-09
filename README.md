@@ -12,7 +12,8 @@ Put the exports in `data/raw/` (`ig_analytics.db`, `past_year_data_linkedin.xls`
 uv run radar-ingest   # writes the posts table to data/radar.db
 uv run radar-stats    # writes reach_stats and prints what works
 uv run --env-file .env radar-tag --limit 20   # LLM-tags untagged posts into post_tags
-uv run --env-file .env radar-ask "message"   # what the Slack bot would reply, from reach_stats
+uv run --env-file .env radar-ask "message"   # what the Slack bot would reply, from reach_stats + research notes
+uv run --env-file .env radar-research   # monthly: web-searches current LinkedIn/Instagram advice into data/platform_notes.md
 uv run pytest
 ```
 
