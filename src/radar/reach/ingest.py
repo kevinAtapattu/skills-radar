@@ -1,4 +1,5 @@
-"""Load the LinkedIn and Instagram exports into one `posts` table in data/radar.db."""
+"""Merge LinkedIn and Instagram exports into the `posts` table in data/radar.db (new exports add to old ones)."""
+import argparse
 import sqlite3
 from pathlib import Path
 
@@ -67,12 +68,32 @@ def combine(*frames):
     return posts
 
 
+def merge(old, new):
+    # A post in the newer export replaces its old row, since its lifetime metrics have grown.
+    # shortcut: assumes exports are loaded oldest first; re-loading an old export would roll metrics back.
+    seen = old.set_index(["platform", "post_id"]).index.isin(new.set_index(["platform", "post_id"]).index)
+    return combine(old[~seen], new)
+
+
+def load(path):
+    if path.suffix == ".db":
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as ig:
+            return instagram_posts(ig)
+    if path.suffix in (".xls", ".xlsx"):
+        return linkedin_posts(pd.read_excel(path, sheet_name="All posts", header=1))
+    raise SystemExit(f"Don't know how to read {path}: expected an Instagram .db or a LinkedIn .xls/.xlsx export")
+
+
 def main():
-    with sqlite3.connect(f"file:{RAW / 'ig_analytics.db'}?mode=ro", uri=True) as ig:
-        instagram = instagram_posts(ig)
-    linkedin = linkedin_posts(pd.read_excel(RAW / "past_year_data_linkedin.xls", sheet_name="All posts", header=1))
-    posts = combine(instagram, linkedin)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exports", nargs="*", type=Path,
+                        default=[RAW / "ig_analytics.db", RAW / "past_year_data_linkedin.xls"])
+    args = parser.parse_args()
+    new = combine(*map(load, args.exports))
     with sqlite3.connect(DB) as con:
+        has_posts = con.execute("select 1 from sqlite_master where name = 'posts'").fetchone()
+        old = pd.read_sql("select * from posts", con) if has_posts else new.iloc[:0]
+        posts = merge(old, new)
         posts.to_sql("posts", con, if_exists="replace", index=False)
     print(posts.groupby("platform").agg(
         posts=("post_id", "size"),
@@ -80,8 +101,7 @@ def main():
         last=("posted_at", "max"),
         missing_reach=("reach", lambda s: s.isna().sum()),
     ).to_string())
-    print(f"Wrote {len(posts)} posts to {DB}")
-
+    print(f"{len(posts) - len(old)} new posts, {len(new) - (len(posts) - len(old))} updated. {len(posts)} posts in {DB}")
 
 if __name__ == "__main__":
     main()

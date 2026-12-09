@@ -3,7 +3,7 @@ import sqlite3
 import pandas as pd
 import pytest
 
-from radar.reach.ingest import combine, instagram_posts, linkedin_posts
+from radar.reach.ingest import combine, instagram_posts, linkedin_posts, merge
 
 
 def test_instagram_uses_latest_snapshot():
@@ -39,3 +39,11 @@ def test_combine_rejects_duplicates():
     post = pd.DataFrame({"platform": ["instagram"], "post_id": ["1"], "format": ["reel"]})
     with pytest.raises(AssertionError, match="duplicate"):
         combine(post, post)
+
+
+def test_merge_keeps_old_posts_and_takes_new_metrics():
+    old = combine(pd.DataFrame({"platform": ["linkedin"] * 2, "post_id": ["1", "2"], "format": ["image"] * 2,
+                                "reach": [10, 20]}))
+    new = combine(pd.DataFrame({"platform": ["linkedin"] * 2, "post_id": ["2", "3"], "format": ["image"] * 2,
+                                "reach": [25, 5]}))
+    assert merge(old, new).set_index("post_id").reach.to_dict() == {"1": 10, "2": 25, "3": 5}
