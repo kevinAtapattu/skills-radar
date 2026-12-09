@@ -25,3 +25,4 @@ dev = [
 [project.scripts]
 radar-ingest = "radar.reach.ingest:main"
 radar-stats = "radar.reach.stats:main"
+radar-tag = "radar.reach.tag:main"
