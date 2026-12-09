@@ -1,15 +1,16 @@
-"""Plain reach and engagement stats per post feature, written to the reach_stats table in data/radar.db."""
+"""Plain reach and engagement stats per post feature and LLM tag, written to the reach_stats table in data/radar.db."""
 import sqlite3
 from math import inf
 
 import pandas as pd
 
 from radar.reach.ingest import DB
+from radar.reach.tag import TAGS
 
 MIN_N = 10
 MIN_AGE_DAYS = 7
 TZ = "America/Toronto"
-FEATURES = ["format", "weekday", "time_of_day", "caption_length", "hashtag_count", "hashtag"]
+FEATURES = ["format", "weekday", "time_of_day", "caption_length", "hashtag_count", "hashtag", *TAGS]
 ENGAGEMENT = ["shares", "saves", "comments"]
 # Instagram reach before 2025 is undercounted in the export (likes run at 42%+ of reach vs 4-6% later).
 IG_REACH_RELIABLE_FROM = "2025"
@@ -31,6 +32,7 @@ def features(posts):
         "hashtag_count": pd.cut(text.str.count(r"#\w+"), [0, 5, 8, 11, inf], right=False,
                                 labels=["0-4", "5-7", "8-10", "11+"]),
         "hashtag": text.str.lower().str.findall(r"#\w+").map(lambda tags: sorted(set(tags))),
+        **posts.reindex(columns=list(TAGS)),
     })
 
 
@@ -66,7 +68,7 @@ def reach_stats(posts):
 
 def main():
     with sqlite3.connect(DB) as con:
-        stats = reach_stats(pd.read_sql("select * from posts", con))
+        stats = reach_stats(pd.read_sql("select * from posts left join post_tags using (platform, post_id)", con))
         stats.to_sql("reach_stats", con, if_exists="replace", index=False)
     print("reach: 1.0x = a typical post that year on that platform. per 1k = per 1,000 people reached. "
           "* = fewer than 10 posts.\n")

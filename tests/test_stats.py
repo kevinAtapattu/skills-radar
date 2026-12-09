@@ -51,3 +51,13 @@ def test_drops_impossible_reach_and_old_instagram():
         post("instagram", "2025-06-02T12:00:00+0000", 100, fmt="image"),
     ])
     assert reach_stats(posts).query("feature == 'format'").group.tolist() == ["image"]
+
+
+def test_tags_are_grouped_and_untagged_posts_skipped():
+    posts = pd.DataFrame([
+        {**post("instagram", "2025-01-01T12:00:00+0000", 100), "topic": "ai_agents"},
+        post("instagram", "2025-01-02T12:00:00+0000", 300),
+    ])
+    s = reach_stats(posts).query("feature == 'topic'")
+    assert s.group.tolist() == ["ai_agents"]
+    assert s.n.tolist() == [1]
