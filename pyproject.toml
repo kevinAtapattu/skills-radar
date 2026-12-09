@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.18.0",
     "pandas>=3.1.2",
     "xlrd>=2.0.2",
 ]
