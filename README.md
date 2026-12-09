@@ -12,6 +12,7 @@ Put the exports in `data/raw/` (`ig_analytics.db`, `past_year_data_linkedin.xls`
 uv run radar-ingest   # writes the posts table to data/radar.db
 uv run radar-stats    # writes reach_stats and prints what works
 uv run --env-file .env radar-tag --limit 20   # LLM-tags untagged posts into post_tags
+uv run --env-file .env radar-advise linkedin "draft or idea"   # tips for one draft, from reach_stats
 uv run pytest
 ```
 
