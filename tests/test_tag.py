@@ -17,5 +17,6 @@ def test_untagged_skips_tagged_and_empty_posts():
                                  ('instagram', '3', '  ', '2025');
     """)
     untagged(con)
-    con.execute("insert into post_tags (platform, post_id) values ('instagram', '1')")
+    con.execute("insert into post_tags (platform, post_id, prompt) values ('instagram', '1', ?)", (PROMPT_FILE.stem,))
+    con.execute("insert into post_tags (platform, post_id, prompt) values ('instagram', '2', 'tag_post_v0')")
     assert untagged(con).post_id.tolist() == ["2"]

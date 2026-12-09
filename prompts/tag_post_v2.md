@@ -8,7 +8,8 @@ topic: what the post is mainly about
 - data_science_ml: data science, machine learning, analytics, statistics
 - programming: coding in general, languages, developer life
 - web_dev: web and app development, JavaScript, frontend
-- cloud_devops: cloud, DevOps, infrastructure
+- cloud_devops: cloud, DevOps, infrastructure as code
+- it_ops: IT support, sysadmin, networking, scripting (PowerShell, Bash), user accounts
 - cybersecurity: security and privacy
 - careers_learning: jobs, careers, certificates, how to learn
 - other: none of the above
@@ -24,7 +25,8 @@ hook: how the first line grabs attention
 - question: opens with a question
 - stat_or_number: opens with a number, stat or list count
 - story: opens with a personal story or scenario
-- bold_claim: opens with a strong or surprising statement
+- bold_claim: opens with a surprising or contrarian statement that challenges what people believe
+- statement: opens by plainly stating the topic, problem or situation
 - how_to: opens by promising a skill or steps
 - joke_or_meme: opens with a joke or meme set-up
 - announcement: opens by announcing something new
