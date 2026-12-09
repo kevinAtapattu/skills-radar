@@ -13,3 +13,7 @@ uv run radar-ingest   # writes the posts table to data/radar.db
 uv run radar-stats    # writes reach_stats and prints what works
 uv run pytest
 ```
+
+## Secrets
+
+Copy `.env.example` to `.env` and add the Claude API key. `.env` is gitignored. Commands that call Claude run with `uv run --env-file .env ...`.
