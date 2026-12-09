@@ -8,7 +8,7 @@ import pandas as pd
 from radar.common.llm import ask_json
 from radar.reach.ingest import DB
 
-PROMPT_FILE = Path("prompts/ask_v3.md")
+PROMPT_FILE = Path("prompts/ask_v4.md")
 NOTES_FILE = DB.parent / "platform_notes.md"
 SCHEMA = {
     "type": "object",
