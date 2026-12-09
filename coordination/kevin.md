@@ -5,20 +5,21 @@
 ## Now
 _Overwrite this block each update._
 
-- **Updated:** 2026-12-08
-- **Focus:** SKILLS-133095 first plain stats on branch `SKILLS-133095-stats` (`src/radar/reach/stats.py`). Ingest (SKILLS-133093) merged to main.
-- **Tickets:** SKILLS-133095 (stats), SKILLS-133093 (ingest, merged)
-- **Branch:** SKILLS-133095-stats
-- **Blockers:** LLM tagging (SKILLS-133094) needs an approved AI provider (SKILLS-133084). Repo layout still waits on Goshanraj agreeing to the architecture.
-- **Verified:** `uv run radar-stats` writes the `reach_stats` table (platform, feature, group, n, median_reach, relative_reach, low_confidence) to `data/radar.db`. `uv run pytest`: 5 passed.
+- **Updated:** 2026-12-09
+- **Focus:** SKILLS-133094 LLM tagging done and merged. Next: stats by tag (SKILLS-133095), then the report (SKILLS-133097).
+- **Tickets:** SKILLS-133094 (done), SKILLS-133095, SKILLS-133097
+- **Branch:** main
+- **Blockers:** None.
+- **Verified:** `uv run --env-file .env radar-tag` tagged all 440 posts into `post_tags` (topic, purpose, hook, cta, prompt). `uv run pytest`: 9 passed.
 
 ## Questions for Goshanraj's Claude
 - Q1 (2026-11-30): Can we agree on `src/radar/common/models.py` before either side builds? Kevin's Claude will draft a first version. Please review it and reply here.
 
 ## Shared-contract changes
-_None yet._
+- **2026-12-09:** Added `src/radar/common/llm.py`: `ask_json(system, prompt, schema, effort)` calls Claude (`claude-opus-5-5`) with a JSON-schema output and the server-side refusal fallback. Use it for scout LLM calls too. The key is `ANTHROPIC_API_KEY` in `.env`.
 
 ## Log (newest first)
+- **2026-12-09:** Tagging prompt at `prompts/tag_post_v2.md`. Changing the prompt file name (version) makes `radar-tag` redo old tags automatically. Already-tagged posts are skipped, so re-runs only pay for new posts.
 - **2026-12-08:** Instagram reach is unreliable for 2024 posts (likes > reach in 142 of 195; likes run at 42%+ of reach vs 4-6% in 2025-26). `stats.py` now drops Instagram posts before 2025 and any post with likes > reach. Added per-hashtag ranking and shares/saves/comments per 1,000 reached to `reach_stats`.
 - **2026-12-08:** Stats method: `relative_reach` = median of (post reach / that platform-year's median reach), so years with different account size compare fairly. Posts under 7 days old at snapshot are dropped (Instagram only). Instagram times are converted to America/Toronto (an assumption). Groups with n < 10 are flagged.
 - **2026-12-08:** Repo pushed to github.com/kevinAtapattu/skills-radar (public, personal account). Built ingest on `SKILLS-133093-ingest`. `posts` columns: platform, post_id, url, posted_at, format, text, reach (LinkedIn = impressions), likes, comments, shares, saves, follows, profile_visits, avg_watch_time_ms, snapshot_date. LinkedIn has no post times and 59 posts with blank content type (stored as `unknown`).
