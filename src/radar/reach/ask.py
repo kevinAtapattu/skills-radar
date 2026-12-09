@@ -8,7 +8,7 @@ import pandas as pd
 from radar.common.llm import ask_json
 from radar.reach.ingest import DB
 
-PROMPT_FILE = Path("prompts/ask_v1.md")
+PROMPT_FILE = Path("prompts/ask_v2.md")
 SCHEMA = {
     "type": "object",
     "properties": {"reply": {"type": "string"}},
