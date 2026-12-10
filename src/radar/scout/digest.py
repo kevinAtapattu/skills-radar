@@ -3,8 +3,10 @@
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.9 (resend rule) and §6.10 (Slack).
 Two digests a day: course topics for data scientists (one parent line per topic with buttons,
 a threaded brief for each topic that has one) and security alerts for engineers. Every send
-is stored in `sends` before anything is posted, so a re-run of the same run posts nothing
-twice (Review Focus 2). Selection is plain arithmetic on stored counts; no LLM is involved.
+is stored in `sends` before anything is posted. A send counts as sent only once it is posted
+(it has a `slack_ts`), so a crash or a Slack error never hides a topic or advisory, and a
+re-run posts only what wasn't posted (Review Focus 2). Selection is plain arithmetic on
+stored counts; no LLM is involved.
 """
 import logging
 from datetime import date, timedelta
@@ -20,7 +22,7 @@ from radar.scout.text import slack_escape as esc
 
 RECENT = 3          # mentions in days 0-2 (as_of - 2 .. as_of), as in score.py
 NAME_CHARS = 200    # a topic name longer than this is cut in the digest line
-LOCK_NAMESPACE = 133092  # pg_advisory_xact_lock(namespace, run_id) serialises send_digests
+LOCK_NAMESPACE = 133092  # pg_advisory_lock(namespace, as_of ordinal): one day's sends at a time
 ACTIONS = [("approve", "Approve", "primary"), ("reject", "Reject", "danger"),
            ("too_early", "Too early", None), ("already_covered", "Already covered", None)]
 WRITE_BRIEF = ("write_brief", "Write brief", None)
@@ -43,22 +45,23 @@ where s.run_id = %(run_id)s and t.kind = 'course'
 order by s.priority desc nulls last, s.topic_id
 """
 
-# The latest course send of each topic from runs up to `as_of` (this run included, so a
-# re-run after sending selects nothing). Sends that failed to post never reached Slack.
+# The latest posted course send of each topic from runs up to `as_of` (this run included,
+# so a re-run after posting selects nothing). Sent means posted: a row with no `slack_ts`
+# (failed, or pending after a crash) never reached Slack.
 _LAST_SENDS = """
 select distinct on (s.topic_id) s.topic_id, s.mentions_at_send, s.status, r.as_of
 from sends s
 join runs r using (run_id)
 where s.topic_id = any(%(ids)s) and s.kind = 'course' and r.as_of <= %(as_of)s
-  and s.status is distinct from 'failed'
+  and s.slack_ts is not null
 order by s.topic_id, r.as_of desc, s.sent_at desc, s.send_id desc
 """
 
-# "In the news" topics already sent (not failed) in a run up to `as_of`: each is listed once.
+# "In the news" topics already posted in a run up to `as_of`: each is listed once.
 _SENT_NEWS = """
 select distinct s.topic_id from sends s join runs r using (run_id)
 where s.topic_id = any(%(ids)s) and s.kind = 'security' and r.as_of <= %(as_of)s
-  and s.status is distinct from 'failed'
+  and s.slack_ts is not null
 """
 
 _BRIEFS = """
@@ -66,11 +69,18 @@ select topic_id, brief_id, body from briefs
 where run_id = %s and kind = 'brief' and topic_id = any(%s)
 """
 
-_INSERT = """
+# A retry of the same run reuses its unposted row (unique on (run_id, topic_id) and
+# (run_id, advisory_id)) and sets it pending again; a posted row is never touched.
+_UPSERT = """
 insert into sends (run_id, topic_id, advisory_id, brief_id, channel, score_at_send,
                    mentions_at_send, kind, payload)
 values (%(run_id)s, %(topic_id)s, %(advisory_id)s, %(brief_id)s, %(channel)s, %(score)s,
         %(mentions)s, %(kind)s, %(payload)s)
+on conflict ({target}) do update
+set brief_id = excluded.brief_id, channel = excluded.channel,
+    score_at_send = excluded.score_at_send, mentions_at_send = excluded.mentions_at_send,
+    kind = excluded.kind, payload = excluded.payload, status = 'pending', sent_at = now()
+where sends.slack_ts is null
 returning send_id
 """
 
@@ -185,34 +195,44 @@ def _news_text(topic: dict) -> str:
     return f"{text} {links}".rstrip()
 
 
+def _security_groups(alerts: list[dict], news: list[dict],
+                     ids: list[int] | None = None) -> list[tuple[list[dict], list[int]]]:
+    """(blocks, send ids) per part of the security digest: the header, each alert, each news
+    topic (the first one carrying the "In the news" heading). `ids` lines up with
+    alerts + news."""
+    if not alerts and not news:
+        return []
+    ids = ids or [None] * (len(alerts) + len(news))
+    groups = [([slack.section(f"*Security alerts* · {len(alerts)} high or critical advisories"
+                              " for pip and npm. Information only; nothing to approve.")], [])]
+    for alert, sid in zip(alerts, ids):
+        text = alert_text(alert)
+        if reason := REASON_TEXT.get(alert.get("reason")):
+            text += f"\n_re-sent: {reason}_"
+        groups.append((slack.sections(text), [sid]))
+    for n, (topic, sid) in enumerate(zip(news, ids[len(alerts):])):
+        heading = [slack.section("*In the news*")] if n == 0 else []
+        groups.append((heading + slack.sections(_news_text(topic)), [sid]))
+    return groups
+
+
 def security_blocks(alerts: list[dict], news: list[dict]) -> list[dict]:
     """The security digest as Block Kit: a header, each alert's `alert_text` (with the reason
     when it is a re-send), then an "In the news" section per news topic. Empty when both
     lists are."""
-    if not alerts and not news:
-        return []
-    blocks = [slack.section(f"*Security alerts* · {len(alerts)} high or critical advisories"
-                            " for pip and npm. Information only; nothing to approve.")]
-    for alert in alerts:
-        text = alert_text(alert)
-        if reason := REASON_TEXT.get(alert.get("reason")):
-            text += f"\n_re-sent: {reason}_"
-        blocks += slack.sections(text)
-    if news:
-        blocks.append(slack.section("*In the news*"))
-        for topic in news:
-            blocks += slack.sections(_news_text(topic))
-    return blocks
+    return [b for blocks, _ in _security_groups(alerts, news) for b in blocks]
 
 
-def _pack(groups: list[list[dict]]) -> list[list[dict]]:
-    """Blocks grouped into messages of at most MAX_BLOCKS, never splitting a group."""
-    messages: list[list[dict]] = []
-    for group in groups:
-        if messages and len(messages[-1]) + len(group) <= slack.MAX_BLOCKS:
-            messages[-1] += group
+def _pack(groups: list[tuple[list[dict], list[int]]]) -> list[tuple[list[dict], list[int]]]:
+    """(blocks, send ids) groups packed into messages of at most MAX_BLOCKS blocks, never
+    splitting a group; each message carries the send ids of the groups in it."""
+    messages: list[tuple[list[dict], list[int]]] = []
+    for blocks, ids in groups:
+        if messages and len(messages[-1][0]) + len(blocks) <= slack.MAX_BLOCKS:
+            messages[-1][0].extend(blocks)
+            messages[-1][1].extend(i for i in ids if i is not None)
         else:
-            messages.append(list(group))
+            messages.append((list(blocks), [i for i in ids if i is not None]))
     return messages
 
 
@@ -228,18 +248,23 @@ def _counts(con, run_id: int) -> dict:
             "failed": sum(r["failed"] for r in rows)}
 
 
-def _insert(con, run_id: int, kind: str, channel: str, *, topic_id=None, advisory_id=None,
-            brief_id=None, score=None, mentions=None, payload=None) -> int:
-    return con.execute(_INSERT, {
+def _upsert(con, run_id: int, kind: str, channel: str, *, topic_id=None, advisory_id=None,
+            brief_id=None, score=None, mentions=None, payload=None) -> int | None:
+    target = "run_id, advisory_id" if advisory_id is not None else "run_id, topic_id"
+    row = con.execute(_UPSERT.format(target=target), {
         "run_id": run_id, "topic_id": topic_id, "advisory_id": advisory_id,
         "brief_id": brief_id, "channel": channel, "score": score, "mentions": mentions,
         "kind": kind, "payload": Jsonb(payload) if payload is not None else None,
-    }).fetchone()["send_id"]
+    }).fetchone()
+    return row["send_id"] if row else None
 
 
 def _set_ts(con, send_ids: list[int], ts: str) -> None:
-    con.execute("update sends set slack_ts = %s, status = 'sent' where send_id = any(%s)",
-                (ts, send_ids))
+    """Record the posted message; `pending` becomes `sent`, and a click that landed first
+    (status `approved` etc.) is kept."""
+    con.execute("update sends set slack_ts = %s,"
+                " status = case when status = 'pending' then 'sent' else status end"
+                " where send_id = any(%s)", (ts, send_ids))
     con.commit()
 
 
@@ -247,7 +272,7 @@ def _fail(con, send_ids: list[int]) -> None:
     """Rows that never reached Slack: status 'failed', slack_ts null (resend rules skip them)."""
     con.rollback()
     con.execute("update sends set status = 'failed' where send_id = any(%s)"
-                " and slack_ts is null", (send_ids,))
+                " and slack_ts is null and status = 'pending'", (send_ids,))
     con.commit()
 
 
@@ -256,38 +281,23 @@ def _post_messages(con, client, channel: str, fallback: str,
     """Post each (blocks, send_ids) message, the first top-level and the rest threaded under
     it. As each message lands, its rows get the first message's ts as `slack_ts`: replies
     (briefs, deep dives) thread under that parent, since Slack threads only under a parent,
-    never under a reply. Returns the first message's ts.
-
-    On a Slack or network error every row not yet posted is marked failed; any other error
-    is re-raised after that.
+    never under a reply. Returns the first message's ts. Errors propagate to the caller.
     """
     parent = None
-    try:
-        for blocks, send_ids in messages:
-            ts = slack.post(client, channel, fallback, blocks=blocks, thread_ts=parent)
-            parent = parent or ts
-            _set_ts(con, send_ids, parent)
-    except Exception as e:
-        _fail(con, [sid for _, ids in messages for sid in ids])
-        if not isinstance(e, (SlackClientError, OSError)):
-            raise
-        log.exception("Slack refused the digest for %s", channel)
+    for blocks, send_ids in messages:
+        ts = slack.post(client, channel, fallback, blocks=blocks, thread_ts=parent)
+        parent = parent or ts
+        _set_ts(con, send_ids, parent)
     return parent
 
 
 def _send_course(con, client, channel: str, rows: list[dict], as_of: date,
                  briefs: dict[int, dict]) -> None:
-    groups = [[_course_header(rows, as_of)]]
-    groups += [_topic_blocks(rank, row) for rank, row in enumerate(rows, 1)]
-    messages = []
-    for blocks in _pack(groups):
-        ids = [int(b["block_id"].removeprefix("topic-")) for b in blocks
-               if b.get("block_id", "").startswith("topic-")]
-        messages.append((blocks, ids))
+    groups = [([_course_header(rows, as_of)], [])]
+    groups += [(_topic_blocks(rank, row), [row["send_id"]]) for rank, row in enumerate(rows, 1)]
     parent = _post_messages(con, client, channel,
-                            f"Topic scout: {len(rows)} topics for {as_of:%Y-%m-%d}", messages)
-    if parent is None:
-        return
+                            f"Topic scout: {len(rows)} topics for {as_of:%Y-%m-%d}",
+                            _pack(groups))
     for row in rows:
         if (brief := briefs.get(row["topic_id"])) is None:
             continue
@@ -299,40 +309,36 @@ def _send_course(con, client, channel: str, rows: list[dict], as_of: date,
             log.exception("Slack refused the brief for topic %s", row["topic_id"])
 
 
-def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
-                 alerts: list[dict] | None = None, news: list[dict] | None = None) -> dict:
-    """Post the run's course and security digests once; return the run's send counts.
+def _send_security(con, client, channel: str, alerts: list[dict], news: list[dict],
+                   ids: list[int], as_of: date) -> None:
+    _post_messages(con, client, channel,
+                   f"Security alerts: {len(alerts)} advisories for {as_of:%Y-%m-%d}",
+                   _pack(_security_groups(alerts, news, ids)))
 
-    `cfg` is `load_digest_config()`'s shape. Course topics come from `select_topics`; the
-    first message lists every one (course_blocks), and each topic with a brief in this run
-    gets the rendered brief as a threaded reply. Alerts and "in the news" topics default to
-    `select_alerts` and `security_news`, and go in one security message; a news topic already
-    sent (not failed) in an earlier run is left out, so each is listed once.
 
-    Order: every `sends` row (`status` 'pending', with `score_at_send`, `mentions_at_send`
-    and, for advisories, `payload = send_payload(alert)`) is inserted and committed in one
-    transaction, then messages are posted, then each row gets its digest's parent message ts
-    as `slack_ts` and `status` 'sent'. A Slack error leaves the unposted rows 'failed' with no `slack_ts`.
-
-    If the run already has sends, nothing is posted (Review Focus 2). Nothing is posted for
-    empty lists. Returns the run's `course` and `security` row counts, its `failed` rows, and
-    `posted` (whether this call stored rows and tried to post them). Raises ValueError,
-    storing nothing, when a channel in `cfg["slack"]` is empty. Commits (including any open
-    transaction of the caller's, so the inserts run in a transaction of their own).
-    """
-    channels = cfg.get("slack") or {}
-    for key in ("course_channel", "security_channel"):
-        if not channels.get(key):
-            raise ValueError(f"slack.{key} is not set in config/sources.yaml")
-    course_ch, security_ch = channels["course_channel"], channels["security_channel"]
-
-    con.commit()  # start a real transaction below, not a savepoint in the caller's
-    try:
-        con.execute("select pg_advisory_xact_lock(%s, %s)", (LOCK_NAMESPACE, run_id))
-        if any(_counts(con, run_id).values()):
-            con.commit()
-            return {**_counts(con, run_id), "posted": False}
+def _prepare(con, run_id: int, as_of: date, cfg: dict, alerts, news) -> dict:
+    """Under the day's lock: store (or reuse) a pending row for everything each digest that
+    isn't posted yet will carry, in one transaction. A digest counts as posted once any of
+    this run's rows of its kind has a `slack_ts`."""
+    channels = cfg["slack"]
+    posted = {r["kind"] for r in con.execute(
+        "select distinct kind from sends where run_id = %s and slack_ts is not null",
+        (run_id,))}
+    rows, briefs, course_ids, security_ids = [], {}, [], []
+    if "course" not in posted:
         rows = select_topics(con, run_id, as_of, cfg)
+        briefs = {b["topic_id"]: b for b in con.execute(
+            _BRIEFS, (run_id, [r["topic_id"] for r in rows]))}
+        for row in rows:
+            brief = briefs.get(row["topic_id"])
+            row["brief_id"] = brief["brief_id"] if brief else None
+            row["send_id"] = _upsert(con, run_id, "course", channels["course_channel"],
+                                     topic_id=row["topic_id"], brief_id=row["brief_id"],
+                                     score=row["priority"], mentions=row["mentions"])
+        course_ids = [r["send_id"] for r in rows]
+    if "security" in posted:
+        alerts, news = [], []
+    else:
         if alerts is None:
             alerts = select_alerts(con, run_id, as_of, cfg.get("ghsa"))
         if news is None:
@@ -340,31 +346,84 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
         sent_news = {r["topic_id"] for r in con.execute(
             _SENT_NEWS, {"ids": [t["topic_id"] for t in news], "as_of": as_of})}
         news = [t for t in news if t["topic_id"] not in sent_news]
-        briefs = {b["topic_id"]: b for b in con.execute(
-            _BRIEFS, (run_id, [r["topic_id"] for r in rows]))}
-        for row in rows:
-            brief = briefs.get(row["topic_id"])
-            row["brief_id"] = brief["brief_id"] if brief else None
-            row["send_id"] = _insert(con, run_id, "course", course_ch, topic_id=row["topic_id"],
-                                     brief_id=row["brief_id"], score=row["priority"],
-                                     mentions=row["mentions"])
-        security_ids = [_insert(con, run_id, "security", security_ch,
-                                advisory_id=a["ghsa_id"], payload=send_payload(a))
-                        for a in alerts]
-        security_ids += [_insert(con, run_id, "security", security_ch,
-                                 topic_id=t["topic_id"]) for t in news]
-        con.commit()
-    except BaseException:
-        con.rollback()
-        raise
+        ch = channels["security_channel"]
+        security_ids = [_upsert(con, run_id, "security", ch, advisory_id=a["ghsa_id"],
+                                payload=send_payload(a)) for a in alerts]
+        security_ids += [_upsert(con, run_id, "security", ch, topic_id=t["topic_id"])
+                         for t in news]
+    # This run's older unposted rows that today's selection no longer carries stay failed.
+    con.execute("update sends set status = 'failed' where run_id = %s and slack_ts is null"
+                " and not (send_id = any(%s))", (run_id, course_ids + security_ids))
+    con.commit()
+    return {"rows": rows, "briefs": briefs, "alerts": alerts, "news": news,
+            "security_ids": security_ids}
 
-    if rows:
-        _send_course(con, client, course_ch, rows, as_of, briefs)
-    if security_ids:
-        blocks = security_blocks(alerts, news)
-        messages = [(m, []) for m in _pack([[b] for b in blocks])]
-        messages[0] = (messages[0][0], security_ids)
-        _post_messages(con, client, security_ch,
-                       f"Security alerts: {len(alerts)} advisories for {as_of:%Y-%m-%d}",
-                       messages)
-    return {**_counts(con, run_id), "posted": bool(rows or security_ids)}
+
+def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
+                 alerts: list[dict] | None = None, news: list[dict] | None = None) -> dict:
+    """Post the run's course and security digests; return the run's send counts.
+
+    `cfg` is `load_digest_config()`'s shape. Course topics come from `select_topics`; the
+    first message lists every one (course_blocks), and each topic with a brief in this run
+    gets the rendered brief as a threaded reply. Alerts and "in the news" topics default to
+    `select_alerts` and `security_news`, and go in one security message; a news topic already
+    posted in an earlier run is left out, so each is listed once.
+
+    Order: every `sends` row (`status` 'pending', with `score_at_send`, `mentions_at_send`
+    and, for advisories, `payload = send_payload(alert)`) is stored and committed in one
+    transaction, then messages are posted, then each row gets its digest's parent message ts
+    as `slack_ts` and `status` 'sent'. Sent means posted: every resend rule counts only rows
+    with a `slack_ts`.
+
+    One day's sends run one at a time (a session advisory lock on `as_of`), so two runs of
+    the same day can't both post. A digest of this run that is already posted is not posted
+    again (Review Focus 2); one that isn't (failed, or pending after a crash) is retried,
+    reusing its rows. Nothing is posted for empty lists.
+
+    The two digests are independent: if one raises, its unposted rows are marked 'failed'
+    and the other is still posted. A Slack or network error is logged and shows in
+    `failed`; any other error is re-raised once both digests have been tried. Returns the
+    run's `course` and `security` row counts, its `failed` rows, and `posted` (whether this
+    call stored rows and tried to post them). Raises ValueError, storing nothing, when a
+    channel in `cfg["slack"]` is empty. Commits (including any open transaction of the
+    caller's, so the inserts run in a transaction of their own).
+    """
+    channels = cfg.get("slack") or {}
+    for key in ("course_channel", "security_channel"):
+        if not channels.get(key):
+            raise ValueError(f"slack.{key} is not set in config/sources.yaml")
+    lock = (LOCK_NAMESPACE, as_of.toordinal())
+
+    con.commit()  # start a real transaction below, not a savepoint in the caller's
+    con.execute("select pg_advisory_lock(%s, %s)", lock)
+    con.commit()
+    try:
+        try:
+            todo = _prepare(con, run_id, as_of, cfg, alerts, news)
+        except BaseException:
+            con.rollback()
+            raise
+        digests = []
+        if todo["rows"]:
+            digests.append(("course", [r["send_id"] for r in todo["rows"]], lambda: _send_course(
+                con, client, channels["course_channel"], todo["rows"], as_of, todo["briefs"])))
+        if todo["security_ids"]:
+            digests.append(("security", todo["security_ids"], lambda: _send_security(
+                con, client, channels["security_channel"], todo["alerts"], todo["news"],
+                todo["security_ids"], as_of)))
+        errors = []
+        for kind, ids, send in digests:
+            try:
+                send()
+            except Exception as e:
+                _fail(con, ids)
+                log.exception("the %s digest for %s was not fully posted", kind, as_of)
+                if not isinstance(e, (SlackClientError, OSError)):
+                    errors.append(e)
+        if errors:
+            raise errors[0]
+        return {**_counts(con, run_id), "posted": bool(digests)}
+    finally:
+        con.rollback()
+        con.execute("select pg_advisory_unlock(%s, %s)", lock)
+        con.commit()

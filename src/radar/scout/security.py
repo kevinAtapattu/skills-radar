@@ -34,14 +34,15 @@ where source = 'ghsa'
            and (metrics->>'updated_at')::timestamptz < %(end)s))
 """
 
-# The latest send of each advisory from runs up to `as_of` (this run included, so a re-run
-# after sending selects nothing new). Sends that failed to post never reached Slack.
+# The latest posted send of each advisory from runs up to `as_of` (this run included, so a
+# re-run after posting selects nothing new). Sent means posted: a row with no `slack_ts` (failed,
+# or pending after a crash) never reached Slack.
 _LAST_SENDS = """
 select distinct on (s.advisory_id) s.advisory_id, s.payload
 from sends s
 join runs r using (run_id)
 where s.advisory_id = any(%(ids)s) and r.as_of <= %(as_of)s
-  and s.status is distinct from 'failed'
+  and s.slack_ts is not null
 order by s.advisory_id, r.as_of desc, s.sent_at desc, s.send_id desc
 """
 

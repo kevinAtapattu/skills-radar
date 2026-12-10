@@ -2,6 +2,7 @@
 
 A fake WebClient records every call; Slack is never called.
 """
+import threading
 from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
@@ -9,11 +10,14 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 from slack_sdk.errors import SlackApiError
 
+from radar.common.db import connect
 from radar.common.slack import SECTION_LIMIT
+from radar.scout import digest
 from radar.scout.digest import course_blocks, security_blocks, select_topics, send_digests
 from radar.scout.items import RawItem, save_items
 from radar.scout.runs import start_run
 from radar.scout.security import select_alerts, send_payload
+from radar.scout.slack_app import record_decision
 
 AS_OF = date(2026, 12, 9)
 CFG = {
@@ -28,20 +32,23 @@ ACTIONS = ["approve", "reject", "too_early", "already_covered"]
 class FakeClient:
     """slack_sdk.WebClient stand-in: records chat_postMessage kwargs, answers with a new ts.
 
-    `fail_on` is the 1-based call number that raises SlackApiError; `on_post(kwargs)` runs
-    before each answer.
+    `fail_on` is the 1-based call number that raises SlackApiError (or `error`, when given);
+    `on_post(kwargs)` runs before each answer.
     """
 
-    def __init__(self, fail_on=None, on_post=None):
+    def __init__(self, fail_on=None, on_post=None, error=None):
         self.calls = []
         self.fail_on = fail_on
         self.on_post = on_post
+        self.error = error
 
     def chat_postMessage(self, **kwargs):
         self.calls.append(kwargs)
         if self.on_post:
             self.on_post(kwargs)
         if len(self.calls) == self.fail_on:
+            if self.error is not None:
+                raise self.error
             raise SlackApiError("channel_not_found", {"ok": False, "error": "channel_not_found"})
         return {"ok": True, "ts": f"100.{len(self.calls):04d}", "channel": kwargs["channel"]}
 
@@ -71,9 +78,12 @@ def _mentions(db, tid, per_day, as_of=AS_OF):
 
 
 def _sent(db, tid, as_of, mentions, status="sent"):
+    """A course send in a run of `as_of`; posted (with a `slack_ts`) unless failed or pending."""
     run_id = start_run(db, as_of, "live")
-    db.execute("insert into sends (run_id, topic_id, channel, status, mentions_at_send, kind)"
-               " values (%s, %s, 'C-COURSE', %s, %s, 'course')", (run_id, tid, status, mentions))
+    ts = None if status in ("failed", "pending") else "1.0"
+    db.execute("insert into sends (run_id, topic_id, channel, status, mentions_at_send, kind,"
+               " slack_ts) values (%s, %s, 'C-COURSE', %s, %s, 'course', %s)",
+               (run_id, tid, status, mentions, ts))
     db.commit()
 
 
@@ -155,11 +165,12 @@ def test_resend_rule_mentions_doubled_and_3_days(db):
                                            "status": "sent", "mentions_at_send": 6}
 
 
-def test_resend_rule_ignores_failed_sends(db):
-    tid = _topic(db, "Failed yesterday")
+@pytest.mark.parametrize("status", ["failed", "pending"])
+def test_resend_rule_ignores_sends_that_were_never_posted(db, status):
+    tid = _topic(db, "Not posted yesterday")
     db.commit()
     _sent(db, tid, AS_OF - timedelta(days=5), mentions=3)
-    _sent(db, tid, AS_OF - timedelta(days=1), mentions=3, status="failed")
+    _sent(db, tid, AS_OF - timedelta(days=1), mentions=3, status=status)
     run_id = start_run(db, AS_OF, "live")
     _score(db, run_id, tid, 0.5)
     _mentions(db, tid, 2)  # 6 = 2 x 3 from the last non-failed send, 5 days ago
@@ -418,9 +429,9 @@ def test_news_topic_already_sent_is_not_sent_again(db):
                                        metrics={}, author_hash=None)])
         db.execute("insert into item_topics select item_id, %s from raw_items"
                    " where external_id = %s", (tid, ext))
-    for tid, status in [(sent, "sent"), (failed, "failed")]:
-        db.execute("insert into sends (run_id, topic_id, channel, status, kind)"
-                   " values (%s, %s, 'C-SEC', %s, 'security')", (first, tid, status))
+    for tid, status, ts in [(sent, "sent", "1.0"), (failed, "failed", None)]:
+        db.execute("insert into sends (run_id, topic_id, channel, status, kind, slack_ts)"
+                   " values (%s, %s, 'C-SEC', %s, 'security', %s)", (first, tid, status, ts))
     rerun = start_run(db, AS_OF, "live")
     db.commit()
     client = FakeClient()
@@ -442,3 +453,131 @@ def test_missing_channel_raises_before_anything_is_stored(db, channel):
         send_digests(db, run_id, AS_OF, FakeClient(), cfg)
 
     assert _sends(db, run_id) == []
+
+
+# --- fix round 1: sent means posted --------------------------------------------------------
+
+def _alerts(n):
+    return [{"ghsa_id": f"GHSA-{i:04d}", "cve_id": None, "severity": "high", "summary": "s",
+             "url": None, "reason": "new",
+             "packages": [{"ecosystem": "pip", "name": f"p{i}", "vulnerable_range": "< 1",
+                           "fixed_version": "1.0"}]} for i in range(n)]
+
+
+def test_brief_error_still_posts_security_then_reraises(db, monkeypatch):
+    run_id, _ = _course_day(db, n_topics=2, n_briefs=1)
+    _advisory(db, run_id)
+    monkeypatch.setattr(digest, "render_brief", lambda *a: (_ for _ in ()).throw(
+        ValueError("bad brief body")))
+    client = FakeClient()
+
+    with pytest.raises(ValueError, match="bad brief body"):
+        send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert [c["channel"] for c in client.calls] == ["C-COURSE", "C-SEC"]
+    assert {(s["kind"], s["status"]) for s in _sends(db, run_id)} == {
+        ("course", "sent"), ("security", "sent")}  # the parent line and buttons did post
+
+
+def test_course_error_before_posting_marks_course_failed_and_security_posts(db, monkeypatch):
+    run_id, tids = _course_day(db, n_topics=2, n_briefs=0)
+    _advisory(db, run_id)
+    monkeypatch.setattr(digest, "topic_line", lambda *a: (_ for _ in ()).throw(
+        KeyError("render bug")))
+    client = FakeClient()
+
+    with pytest.raises(KeyError, match="render bug"):
+        send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert [c["channel"] for c in client.calls] == ["C-SEC"]
+    rows = _sends(db, run_id)
+    assert [(s["status"], s["slack_ts"]) for s in rows if s["kind"] == "course"] == \
+        [("failed", None)] * 2
+    assert [s["status"] for s in rows if s["kind"] == "security"] == ["sent"]
+
+
+def test_a_crash_leaves_pending_rows_that_do_not_count_as_sent(db):
+    """A crash after the inserts commit (here, mid-post) leaves rows 'pending' with no
+    `slack_ts`. A later run of the same day lists the topics and advisory again."""
+    run_id, tids = _course_day(db, n_topics=2, n_briefs=0)
+    _advisory(db, run_id)
+
+    with pytest.raises(KeyboardInterrupt):
+        send_digests(db, run_id, AS_OF, FakeClient(fail_on=1, error=KeyboardInterrupt()), CFG)
+
+    assert {(s["status"], s["slack_ts"]) for s in _sends(db, run_id)} == {("pending", None)}
+    rerun = start_run(db, AS_OF, "live")
+    for tid in tids:
+        _score(db, rerun, tid, 0.5)
+    db.commit()
+    assert {r["topic_id"] for r in select_topics(db, rerun, AS_OF, CFG)} == set(tids)
+    assert [a["ghsa_id"] for a in select_alerts(db, rerun, AS_OF, CFG["ghsa"])] == \
+        ["GHSA-aaaa-bbbb-cccc"]
+    client = FakeClient()
+    result = send_digests(db, rerun, AS_OF, client, CFG)
+    assert result == {"course": 2, "security": 1, "failed": 0, "posted": True}
+
+
+def test_retry_of_the_same_run_posts_only_the_digest_that_failed(db):
+    run_id, _ = _course_day(db, n_topics=2, n_briefs=0)
+    _advisory(db, run_id)
+    send_digests(db, run_id, AS_OF, FakeClient(fail_on=1), CFG)  # course fails, security posts
+    before = {s["send_id"]: s["kind"] for s in _sends(db, run_id)}
+    client = FakeClient()
+
+    result = send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert result == {"course": 2, "security": 1, "failed": 0, "posted": True}
+    assert [c["channel"] for c in client.calls] == ["C-COURSE"]
+    assert {s["send_id"]: s["kind"] for s in _sends(db, run_id)} == before  # rows reused
+    assert {s["status"] for s in _sends(db, run_id)} == {"sent"}
+    again = FakeClient()
+    assert send_digests(db, run_id, AS_OF, again, CFG)["posted"] is False
+    assert again.calls == []
+
+
+def test_a_click_before_the_ts_is_stored_is_kept(db):
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+
+    def click(kwargs):
+        (row,) = _sends(db, run_id)
+        record_decision(db, row["send_id"], "approve", "U1")
+
+    send_digests(db, run_id, AS_OF, FakeClient(on_post=click), CFG)
+
+    (row,) = _sends(db, run_id)
+    assert (row["status"], row["slack_ts"]) == ("approved", "100.0001")
+
+
+def test_a_failed_security_continuation_fails_only_its_own_rows(db):
+    run_id = start_run(db, AS_OF, "live")
+    alerts = _alerts(60)  # header + 60 alert sections: 50 blocks, then 11
+
+    result = send_digests(db, run_id, AS_OF, FakeClient(fail_on=2), CFG, alerts=alerts, news=[])
+
+    assert result["failed"] == 11
+    rows = {s["advisory_id"]: s for s in _sends(db, run_id)}
+    assert all(rows[a["ghsa_id"]]["status"] == "sent" for a in alerts[:49])
+    assert all((rows[a["ghsa_id"]]["status"], rows[a["ghsa_id"]]["slack_ts"]) == ("failed", None)
+               for a in alerts[49:])
+
+
+def test_two_runs_of_the_same_day_wait_for_each_other(db, db_url):
+    """The lock is per `as_of`, not per run: cron and a manual run can't both post."""
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+    other = connect(db_url)
+    other.execute("select pg_advisory_lock(%s, %s)", (digest.LOCK_NAMESPACE, AS_OF.toordinal()))
+    other.commit()
+    client = FakeClient()
+    worker = threading.Thread(target=send_digests, args=(db, run_id, AS_OF, client, CFG))
+    try:
+        worker.start()
+        worker.join(0.5)
+        assert worker.is_alive() and client.calls == []  # waiting for the same day's lock
+    finally:
+        other.execute("select pg_advisory_unlock(%s, %s)",
+                      (digest.LOCK_NAMESPACE, AS_OF.toordinal()))
+        other.commit()
+        other.close()
+        worker.join(5)
+    assert not worker.is_alive() and len(client.calls) == 1

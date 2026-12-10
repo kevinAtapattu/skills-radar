@@ -122,10 +122,10 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
     `catalog_from_env` (Curator, else the CSV snapshot, else none). Re-running the same
     `as_of` makes a new run but no new items or topics (each stage is idempotent).
 
-    `security` selects the day's advisories (reads only). Live runs only: `brief` writes
+    `security` selects the day's advisories (reads only). Only in live runs with
+    SLACK_BOT_TOKEN and both channels set (otherwise one info line is logged): `brief` writes
     briefs for the top `briefs_per_day` topics, and `digest` posts both Slack digests with
-    `slack_client` (default `web_client()`) when SLACK_BOT_TOKEN and both channels are set,
-    otherwise logs one info line. `digest_cfg` defaults to `load_digest_config()`.
+    `slack_client` (default `web_client()`). `digest_cfg` defaults to `load_digest_config()`.
     """
     sources = _sources(sources)
     cfg = digest_cfg if digest_cfg is not None else load_digest_config()
@@ -149,14 +149,17 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
             news = security_news(con, run_id, as_of, cfg["ghsa"], alerts=alerts)
             con.commit()
             log.info("security: %d alerts, %d news topics for %s", len(alerts), len(news), as_of)
-        if "brief" in stages and mode == "live":
+        # Briefs exist to be posted: both stages need a live run and Slack set up.
+        missing = _slack_missing(cfg)
+        posting = mode == "live" and not missing
+        if mode == "live" and missing and {"brief", "digest"} & set(stages):
+            log.info("briefs and digest not sent for %s: %s not set", as_of,
+                     ", ".join(missing))
+        if "brief" in stages and posting:
             write_briefs(con, run_id, as_of, cfg)
-        if "digest" in stages and mode == "live":
-            if missing := _slack_missing(cfg):
-                log.info("digest not sent for %s: %s not set", as_of, ", ".join(missing))
-            else:
-                send_digests(con, run_id, as_of, slack_client or slack.web_client(), cfg,
-                             alerts=alerts, news=news)
+        if "digest" in stages and posting:
+            send_digests(con, run_id, as_of, slack_client or slack.web_client(), cfg,
+                         alerts=alerts, news=news)
         finish_run(con, run_id)
     finally:
         if own_client:

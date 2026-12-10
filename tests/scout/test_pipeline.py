@@ -387,10 +387,11 @@ def test_live_run_briefs_the_top_topics_and_posts_the_digest(db, monkeypatch):
 
 def test_live_run_briefs_at_most_briefs_per_day(db, monkeypatch):
     monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
     client, _ = mock_client()
 
-    run_id = pipeline.run(db, AS_OF, client=client, digest_cfg={**DIGEST_CFG,
-                                                                 "briefs_per_day": 0})
+    run_id = pipeline.run(db, AS_OF, client=client, slack_client=FakeSlack(),
+                          digest_cfg={**DIGEST_CFG, "briefs_per_day": 0})
 
     assert _rows(db, "briefs", run_id) == []
 
@@ -420,7 +421,10 @@ def test_backtest_never_briefs_or_posts(db, monkeypatch):
 ])
 def test_live_run_without_slack_skips_the_digest_with_one_info_line(
         db, monkeypatch, caplog, token, channels):
+    """Briefs exist to be posted: without Slack, no brief is written (no LLM spend) either."""
     monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    llm = BriefLLM()
+    monkeypatch.setattr(brief_mod, "ask_json", llm)
     if token:
         monkeypatch.setenv("SLACK_BOT_TOKEN", token)
     client, _ = mock_client()
@@ -431,6 +435,8 @@ def test_live_run_without_slack_skips_the_digest_with_one_info_line(
                           digest_cfg={**DIGEST_CFG, "slack": channels})
 
     assert slack.calls == [] and _rows(db, "sends", run_id) == []
+    assert _rows(db, "briefs", run_id) == [] and llm.calls == 0
+    assert _rows(db, "topic_scores", run_id)  # there was a topic to brief
     skipped = [r for r in caplog.records if "digest not sent" in r.getMessage()]
     assert len(skipped) == 1 and skipped[0].levelname == "INFO"
 

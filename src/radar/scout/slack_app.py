@@ -1,8 +1,8 @@
 """The scout's Slack app: approve/reject buttons on the course digest (Bolt, Socket Mode).
 
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.8 (approval → deep dive) and §6.10.
-Every click is stored in `decisions`; the latest click on a send sets its `status`. The first
-approve of a topic queues a deep dive; Write brief queues a brief. Until the queues PR adds
+Every click is stored in `decisions`; the latest click on a send sets its `status`. An approve
+queues a deep dive while the topic has none yet; Write brief queues a brief. Until the queues PR adds
 BullMQ, `inline_enqueue` runs those jobs in the listener thread, after the click is acked.
 The scout has its own Slack app, so this process never sees the reach bot's clicks.
 """
@@ -31,32 +31,33 @@ Enqueue = Callable[[str, dict], None]
 
 log = logging.getLogger(__name__)
 
-_FIRST_APPROVE = """
-select 1 from decisions d join sends s using (send_id)
-where s.topic_id = %s and d.action = 'approve' limit 1
-"""
+_HAS_DEEP_DIVE = "select 1 from briefs where topic_id = %s and kind = 'deep_dive' limit 1"
 
 
 def record_decision(con, send_id: int, action: str, slack_user: str) -> bool:
-    """Store a click and return True only for the topic's first `approve` (in any run).
+    """Store a click; return True when it is an `approve` and the topic has no deep dive yet
+    (in any run), i.e. the caller should queue one.
 
+    An approve whose deep dive was refused (web search not approved) or failed doesn't use
+    the topic's deep dive up: the next approve returns True again. Two approves before the
+    deep dive is written both return True; `write_deep_dive` stores one per topic and run.
     Appends (`send_id`, `action`, `slack_user`) to `decisions`. A decision (every action but
     `write_brief`) also sets the send's `status`, `decided_at` and `decided_by`, so the latest
-    click wins. Clicks on one topic are serialised with an advisory lock, so of two approves
-    at once only one returns True. Raises ValueError for an unknown action and LookupError
-    for a send that doesn't exist or has no topic (security sends have no buttons). Commits.
+    click wins; clicks on one topic are serialised with an advisory lock. Raises ValueError
+    for an unknown action and LookupError for a send that doesn't exist or isn't a course
+    send (security and news sends have no buttons). Commits.
     """
     if action not in ACTION_IDS:
         raise ValueError(f"unknown action {action!r}")
     con.commit()  # a real transaction below, not a savepoint in the caller's
     try:
-        send = con.execute("select topic_id from sends where send_id = %s",
+        send = con.execute("select topic_id, kind from sends where send_id = %s",
                            (send_id,)).fetchone()
-        if send is None or send["topic_id"] is None:
+        if send is None or send["kind"] != "course" or send["topic_id"] is None:
             raise LookupError(f"no course send {send_id}")
         con.execute("select pg_advisory_xact_lock(%s, %s)", (LOCK_NAMESPACE, send["topic_id"]))
-        first = action == "approve" and con.execute(
-            _FIRST_APPROVE, (send["topic_id"],)).fetchone() is None
+        queue = action == "approve" and con.execute(
+            _HAS_DEEP_DIVE, (send["topic_id"],)).fetchone() is None
         # clock_timestamp(), not now(): a click that waited for the lock is stamped after it.
         con.execute("insert into decisions (send_id, action, slack_user, at)"
                     " values (%s, %s, %s, clock_timestamp())", (send_id, action, slack_user))
@@ -68,7 +69,7 @@ def record_decision(con, send_id: int, action: str, slack_user: str) -> bool:
     except BaseException:
         con.rollback()
         raise
-    return first
+    return queue
 
 
 # --- the digest line -----------------------------------------------------------------------
@@ -105,7 +106,7 @@ def handle_click(con_factory: Callable, enqueue: Enqueue, client, body: dict) ->
     action_id, send_id, user = action["action_id"], int(action["value"]), body["user"]["id"]
     con = con_factory()
     try:
-        first = record_decision(con, send_id, action_id, user)
+        queue_deep_dive = record_decision(con, send_id, action_id, user)
         send = con.execute("select s.topic_id, coalesce(b.run_id, s.run_id) as run_id"
                            " from sends s left join briefs b using (brief_id)"
                            " where s.send_id = %s", (send_id,)).fetchone()
@@ -126,7 +127,7 @@ def handle_click(con_factory: Callable, enqueue: Enqueue, client, body: dict) ->
     job = {"topic_id": send["topic_id"], "run_id": send["run_id"], "send_id": send_id}
     if action_id == "write_brief":
         enqueue(QUEUE, {"kind": "brief", **job})
-    elif first:
+    elif queue_deep_dive:
         enqueue(QUEUE, {"kind": "deep_dive", **job})
 
 

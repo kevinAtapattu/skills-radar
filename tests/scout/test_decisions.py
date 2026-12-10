@@ -107,25 +107,35 @@ def test_latest_click_wins_and_all_stored(db):
     assert last["decided_at"] > first["decided_at"]
 
 
-def test_deep_dive_queued_once(db):
-    send_id, _, _ = _send(db)
+def _deep_dive(db, tid, run_id):
+    db.execute("insert into briefs (topic_id, run_id, kind, body, prompt) values"
+               " (%s, %s, 'deep_dive', %s, 'deep_dive_v1')", (tid, run_id, Jsonb({"text": "x"})))
+    db.commit()
+
+
+def test_deep_dive_queued_until_one_exists(db):
+    """Every approve queues a deep dive while the topic has none (an approve whose deep dive
+    was refused, e.g. web search not approved, doesn't use it up); none once one exists."""
+    send_id, tid, run_id = _send(db)
 
     got = [record_decision(db, send_id, a, u)
            for a, u in [("approve", "U1"), ("reject", "U2"), ("approve", "U3")]]
+    _deep_dive(db, tid, run_id)
+    after = record_decision(db, send_id, "approve", "U4")
 
-    assert got == [True, False, False]
+    assert got == [True, False, True] and after is False
     assert _status(db, send_id)["status"] == "approved"
 
 
-def test_first_approve_is_per_topic_across_runs(db):
-    send_id, tid, _ = _send(db)
+def test_a_deep_dive_in_any_run_stops_queueing(db):
+    send_id, tid, run_id = _send(db)
+    _deep_dive(db, tid, run_id)
     later_run = start_run(db, date(2026, 12, 14), "live")
-    later = db.execute("insert into sends (run_id, topic_id, channel, status, kind) values"
-                       " (%s, %s, 'C-COURSE', 'sent', 'course') returning send_id",
+    later = db.execute("insert into sends (run_id, topic_id, channel, status, kind, slack_ts)"
+                       " values (%s, %s, 'C-COURSE', 'sent', 'course', '1.0') returning send_id",
                        (later_run, tid)).fetchone()["send_id"]
     db.commit()
 
-    assert record_decision(db, send_id, "approve", "U1") is True
     assert record_decision(db, later, "approve", "U1") is False
 
 
@@ -143,6 +153,14 @@ def test_write_brief_is_stored_but_does_not_change_the_decision(db):
 def test_record_decision_rejects_unknown_actions_and_sends(db):
     send_id, _, _ = _send(db)
     advisory, _, _ = _send(db, kind="security", advisory="GHSA-x")
+    news_tid = db.execute("insert into topics (name, canonical_name, kind, topic_type, first_seen)"
+                          " values ('Breach', 'breach', 'security', 'news', %s)"
+                          " returning topic_id", (AS_OF,)).fetchone()["topic_id"]
+    news = db.execute("insert into sends (run_id, topic_id, channel, status, kind, slack_ts)"
+                      " select run_id, %s, 'C-SEC', 'sent', 'security', '1.0' from sends"
+                      " where send_id = %s returning send_id",
+                      (news_tid, advisory)).fetchone()["send_id"]
+    db.commit()
 
     with pytest.raises(ValueError, match="unknown action"):
         record_decision(db, send_id, "delete", "U1")
@@ -150,6 +168,8 @@ def test_record_decision_rejects_unknown_actions_and_sends(db):
         record_decision(db, 999999, "approve", "U1")
     with pytest.raises(LookupError):
         record_decision(db, advisory, "approve", "U1")
+    with pytest.raises(LookupError, match="no course send"):
+        record_decision(db, news, "approve", "U1")  # a news row has a topic, but no buttons
     assert _decisions(db) == []
 
 
@@ -205,15 +225,17 @@ def test_approve_acks_queues_the_deep_dive_with_the_brief_run_and_updates_the_li
     assert _status(db, send_id)["status"] == "approved"
 
 
-def test_second_approve_queues_nothing_and_replaces_the_status_line(db, wired):
+def test_second_approve_queues_again_while_no_deep_dive_exists(db, wired):
     app, client, jobs = wired
-    send_id, _, _ = _send(db, brief=True)
+    send_id, tid, run_id = _send(db, brief=True)
     _click(app, "approve", send_id, user="U1")
 
     _click(app, "approve", send_id, user="U2", status_line="→ _Approved by <@U1>_")
+    _deep_dive(db, tid, run_id)
+    _click(app, "approve", send_id, user="U3")
 
-    assert len(jobs) == 1
-    line = next(b for b in client.updates[-1]["blocks"] if b.get("block_id") == f"topic-{send_id}")
+    assert [j["kind"] for _, j in jobs] == ["deep_dive", "deep_dive"]
+    line = next(b for b in client.updates[1]["blocks"] if b.get("block_id") == f"topic-{send_id}")
     assert line["text"]["text"] == "1. *Jev* · priority 0.50\n→ _Approved by <@U2>_"
 
 
@@ -266,6 +288,26 @@ def test_unexpected_user_ids_are_not_put_in_mrkdwn(db, wired):
 
 
 # --- inline jobs (until the queues PR) -----------------------------------------------------
+
+def test_approve_refused_for_web_search_can_be_approved_again_later(db, monkeypatch):
+    """With the default inline enqueue: the first approve gets the "needs web search
+    approval" reply; once search is approved, a later approve writes the deep dive."""
+    monkeypatch.delenv("SCOUT_WEB_SEARCH", raising=False)
+    send_id, tid, run_id = _send(db, brief=True)
+    client = FakeClient()
+    db.close = lambda: None
+    app = build_app(lambda: db, client=client, process_before_response=True)
+
+    _click(app, "approve", send_id, user="U1")
+    monkeypatch.setenv("SCOUT_WEB_SEARCH", "1")
+    monkeypatch.setattr(brief_mod, "research", lambda *a, **k: "Jev deep dive.")
+    _click(app, "approve", send_id, user="U2")
+
+    refused, written = client.posts
+    assert refused["text"].startswith("Deep dives need web search approval")
+    assert written["blocks"][0]["text"]["text"] == "Jev deep dive."
+    assert all(p["thread_ts"] == "100.0001" for p in client.posts)
+
 
 def test_inline_deep_dive_replies_when_web_search_is_not_approved(db, monkeypatch):
     monkeypatch.delenv("SCOUT_WEB_SEARCH", raising=False)
