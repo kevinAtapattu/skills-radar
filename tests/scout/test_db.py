@@ -12,13 +12,15 @@ def test_migrate_is_idempotent(db):
 
 def test_require_env_lists_all_missing(monkeypatch):
     from radar.common.config import require_env
-    monkeypatch.delenv("A_X", raising=False); monkeypatch.delenv("B_X", raising=False)
+    monkeypatch.delenv("A_X", raising=False)
+    monkeypatch.delenv("B_X", raising=False)
     with pytest.raises(SystemExit, match="A_X.*B_X"):
         require_env("A_X", "B_X")
 
 
 def test_failed_migration_keeps_earlier_ones_committed(db, db_url, tmp_path):
     from psycopg.pq import TransactionStatus
+
     from radar.common.db import connect, migrate
     (tmp_path / "001_ok.sql").write_text("create table fix_ok (x int)")
     (tmp_path / "002_bad.sql").write_text("select 1/0")

@@ -9,7 +9,7 @@ from radar.common.db import connect, migrate
 
 @pytest.fixture
 def db_url():
-    return os.environ.get("TEST_DATABASE_URL", "postgresql://radar:radar@localhost:5440/radar")
+    return os.environ.get("TEST_DATABASE_URL", "postgresql://radar:radar@localhost:5440/radar")  # pragma: allowlist secret
 
 
 @pytest.fixture
