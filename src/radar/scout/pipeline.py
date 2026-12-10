@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from functools import partial
 
 import httpx
+from psycopg.types.json import Jsonb
 
 from radar.scout import cluster
 from radar.scout.catalog import CatalogError, catalog_from_env, coverage
@@ -57,14 +58,21 @@ def score_with_catalog(con, run_id: int, as_of: date, catalog) -> int:
 
     A catalog error (Curator down, unreadable CSV) logs one warning and rescores the run
     without coverage, so an outage never blocks a day; the breakdown then says coverage was
-    not checked (`catalog_source` null).
+    not checked (`catalog_source` null). When the catalog has items with no usable release
+    date, every breakdown also gets `catalog_undated` (their count): those items count on
+    every day, so a backtest's coverage reflects today's catalog.
     """
     if catalog is not None:
         try:
-            return score_topics(con, run_id, as_of,
-                                coverage_fn=lambda t, d: coverage(t, d, catalog),
-                                catalog_source=catalog.source,
-                                catalog_snapshot=catalog.snapshot)
+            n = score_topics(con, run_id, as_of,
+                             coverage_fn=lambda t, d: coverage(t, d, catalog),
+                             catalog_source=catalog.source, catalog_snapshot=catalog.snapshot)
+            if catalog.undated_items:
+                con.execute("update topic_scores set breakdown = breakdown || %s"
+                            " where run_id = %s",
+                            (Jsonb({"catalog_undated": len(catalog.undated_items)}), run_id))
+                con.commit()
+            return n
         except CatalogError as e:
             con.rollback()
             log.warning("catalog coverage not checked for %s: %s", as_of, e)

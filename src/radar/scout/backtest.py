@@ -238,10 +238,13 @@ order by r.as_of, rank
 """
 
 
+UNDATED = "without a release date"
+
 # Each scored day's catalog, from one score row of the day's latest run (a run's rows share it).
 _CATALOG_DAYS = """
 select distinct on (r.as_of) r.as_of, s.breakdown->>'catalog_source' as source,
-       s.breakdown->>'catalog_snapshot' as snapshot
+       s.breakdown->>'catalog_snapshot' as snapshot,
+       (s.breakdown->>'catalog_undated')::int as undated
 from (""" + _DAY_RUNS + """) r
 join topic_scores s using (run_id)
 order by r.as_of
@@ -250,13 +253,14 @@ order by r.as_of
 
 def catalog_days(con) -> list[str | None]:
     """Per scored day, oldest first: the catalog coverage was checked against
-    (`curator` or `csv snapshot <date>`), or None when it was not checked."""
+    (`curator` or `csv snapshot <date>`, plus `(N items without a release date)` when
+    the catalog had undated items), or None when it was not checked."""
     out = []
     for row in con.execute(_CATALOG_DAYS):
-        if row["source"] == "csv":
-            out.append(f"csv snapshot {row['snapshot']}")
-        else:
-            out.append(row["source"])
+        label = f"csv snapshot {row['snapshot']}" if row["source"] == "csv" else row["source"]
+        if label and row["undated"]:
+            label += f" ({row['undated']} items {UNDATED})"
+        out.append(label)
     return out
 
 
@@ -570,9 +574,13 @@ def _catalog_note(catalog: list[str | None] | None) -> list[str]:
     if not checked:
         return ["> **Catalog coverage not checked**: every topic was scored with coverage "
                 "`none` (gap 1.0), so already-covered topics are not ranked down.", ""]
-    note = (f"> **Catalog: {', '.join(checked)}**. Items first released after a day are "
-            f"ignored on that day; items with no release date (the {BULK_IMPORT} bulk "
-            f"import) count on every day.")
+    note = f"> **Catalog: {', '.join(checked)}**. "
+    if any(UNDATED in c for c in checked):
+        note += ("Some catalog items had no release date and count on every day, so coverage "
+                 "reflects today's catalog, not the catalog as it was on each day.")
+    else:
+        note += (f"Items first released after a day are ignored on that day; items first "
+                 f"released in the {BULK_IMPORT} bulk import count on every day.")
     unchecked = sum(1 for c in catalog if c is None)
     if unchecked:
         note += (f" Coverage was not checked on {unchecked} of {len(catalog)} scored days "

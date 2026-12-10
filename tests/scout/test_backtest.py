@@ -436,10 +436,13 @@ def test_report_has_counts_n_caveat_and_coverage_note(db, tmp_path):
     assert "| Jev in top 5 on any day 2026-09-15..2026-09-19 | – | – | FAIL |" in text
 
 
-def _breakdown_scores(db, day, source, snapshot=None):
+def _breakdown_scores(db, day, source, snapshot=None, undated=None):
     run_id = _scores(db, day, [f"t{day}"])
+    breakdown = {"catalog_source": source, "catalog_snapshot": snapshot}
+    if undated:
+        breakdown["catalog_undated"] = undated
     db.execute("update topic_scores set breakdown = %s where run_id = %s",
-               (Jsonb({"catalog_source": source, "catalog_snapshot": snapshot}), run_id))
+               (Jsonb(breakdown), run_id))
     db.commit()
 
 
@@ -448,9 +451,11 @@ def test_catalog_days_reads_each_days_latest_run(db):
     _breakdown_scores(db, D[1], None)
     _breakdown_scores(db, D[1], "curator")  # a re-run of the day replaces the earlier one
     _breakdown_scores(db, D[2], None)
-    start_run(db, D[3], "backtest")  # a day with nothing scored is not counted
+    _breakdown_scores(db, D[3], "curator", undated=2)
+    start_run(db, D[4], "backtest")  # a day with nothing scored is not counted
 
-    assert backtest.catalog_days(db) == ["csv snapshot 2026-04-02", "curator", None]
+    assert backtest.catalog_days(db) == ["csv snapshot 2026-04-02", "curator", None,
+                                         "curator (2 items without a release date)"]
 
 
 def test_report_names_the_catalog_and_days_not_checked(db, tmp_path):
@@ -465,9 +470,20 @@ def test_report_names_the_catalog_and_days_not_checked(db, tmp_path):
     assert "> **Catalog: csv snapshot 2026-04-02**" in text
     assert "not checked on 1 of 3 scored days" in text
     assert "2020-11-19" in text  # says how undated items are treated
+    assert "reflects today's catalog" not in text
     for unchecked in (None, [], [None, None]):
         backtest.write_report(metrics, [], path, catalog=unchecked)
         assert "Catalog coverage not checked" in path.read_text()
+
+
+def test_report_says_todays_catalog_when_items_had_no_date(db, tmp_path):
+    path = tmp_path / "r.md"
+    backtest.write_report(backtest.evaluate(db, LABELLED), [], path,
+                          catalog=["curator", "curator (2 items without a release date)"])
+    text = path.read_text()
+    assert "> **Catalog: curator, curator (2 items without a release date)**" in text
+    assert "coverage reflects today's catalog" in text
+    assert "ignored on that day" not in text
 
 
 # --- aggregate over windows ----------------------------------------------------------------

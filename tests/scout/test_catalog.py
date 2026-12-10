@@ -26,6 +26,11 @@ def names(items):
     return sorted(i.name for i in items)
 
 
+# As clustering stores it: canonical_name is alias-expanded through config/skill_aliases.json.
+RAG = {"topic_id": 2, "name": "RAG", "canonical_name": "retrieval augmented generation rag",
+       "aliases": []}
+
+
 # --- CSV snapshot ----------------------------------------------------------------------------
 
 def test_csv_reads_export_format():
@@ -93,6 +98,25 @@ def test_bulk_import_date_is_unknown():
     assert (level, names(items)) == ("covered", ["Python for Data Science"])
 
 
+def test_display_name_is_searched_rag_in_csv():
+    level, items = coverage(RAG, AS_OF, CsvCatalog(CSV))
+    assert (level, names(items)) == ("covered", ["Intro to RAG"])
+
+
+def test_bad_csv_dates_make_the_item_undated_not_a_crash(tmp_path):
+    rows = CSV.read_text().splitlines()
+    bad = tmp_path / "bad.csv"
+    bad.write_text("\n".join([rows[0], rows[1].replace("2026-09-20T10:05:00", "garbage")
+                                              .replace("2026-09-20T10:00:00", "garbage")]))
+    cat = CsvCatalog(bad)
+    (item,) = cat.search("jev")
+    assert item.inserted_at is None
+    assert cat.undated_items == {"Build Agents with Jev"}
+    clean = CsvCatalog(CSV)
+    clean.search("x")
+    assert clean.undated_items == set()
+
+
 def test_returned_items_are_short():
     level, items = coverage(topic("Quarkline"), AS_OF, CsvCatalog(CSV))
     assert all(len(i.description) <= catalog.DESCRIPTION_CHARS for i in items)
@@ -126,13 +150,49 @@ def test_curator_request_has_auth_and_query():
     assert req.headers["Authorization"] == f"Basic {expected}"
     assert req.headers["X-SN-LTI"] == "lti-test:lti-pw"
     assert req.extensions["timeout"]["read"] == 30
-    # Only published items (or whose latest version is published) are returned.
-    assert names(items) == ["Build Agents with Jev", "Data Pipelines in Practice",
-                            "Python for Data Science"]
+    assert len(items) == 7
     by_name = {i.name: i for i in items}
-    assert by_name["Build Agents with Jev"].inserted_at == date(2026, 9, 20)
     assert by_name["Build Agents with Jev"].skills == ["Jev", "Python"]
-    assert by_name["Python for Data Science"].inserted_at is None  # bulk import
+
+
+def test_curator_release_date_is_the_first_version():
+    cat, _ = curator()
+    by_name = {i.name: i for i in cat.search("x")}
+    assert by_name["Build Agents with Jev"].inserted_at == date(2026, 9, 20)
+    # created_at is 2026-01-01, but the first version (the release) is 2026-12-20.
+    assert by_name["Advanced Jev"].inserted_at == date(2026, 12, 20)
+    assert by_name["Python for Data Science"].inserted_at is None  # bulk import: old
+    # Items with no parseable date at all are undated (and do not crash the search).
+    assert by_name["Untimed Workshop"].inserted_at is None
+    assert by_name["Odd Dates Lab"].inserted_at is None
+
+
+def test_curator_items_first_released_after_as_of_do_not_count():
+    cat, _ = curator()
+    level, items = coverage(topic("Jev"), AS_OF, cat)
+    assert (level, names(items)) == ("covered", ["Build Agents with Jev"])
+    level, items = coverage(topic("Jev"), date(2026, 12, 20), cat)
+    assert names(items) == ["Advanced Jev", "Build Agents with Jev"]
+    # Before any Jev item, only the description mention (2025-05-02) counts.
+    assert coverage(topic("Jev"), date(2026, 9, 19), cat)[0] == "partial"
+
+
+def test_curator_records_undated_items():
+    cat, _ = curator()
+    cat.search("x")
+    assert cat.undated_items == {"Untimed Workshop", "Odd Dates Lab"}
+
+
+def test_curator_searches_display_spellings_for_rag():
+    cat, requests = curator()
+
+    level, items = coverage(RAG, AS_OF, cat)
+
+    assert (level, names(items)) == ("covered", ["Intro to RAG"])
+    qs = [r.url.params["q"] for r in requests]
+    assert qs[0] == "RAG"
+    assert "Retrieval-Augmented Generation (RAG)" in qs  # the alias map's raw spelling
+    assert "retrieval augmented generation rag" not in qs  # never the normalised form
 
 
 def test_curator_without_lti_sends_no_lti_header():
@@ -146,7 +206,7 @@ def test_curator_caches_each_term():
     assert coverage(topic("Jev"), AS_OF, cat)[0] == "covered"
     assert coverage(topic("Jev"), AS_OF, cat)[0] == "covered"
     cat.search("other")
-    assert [r.url.params["q"] for r in requests] == ["jev", "other"]
+    assert [r.url.params["q"] for r in requests] == ["Jev", "other"]
 
 
 def test_curator_http_error_raises_catalog_error():

@@ -135,9 +135,10 @@ class FakeCatalog:
     """A catalog with one course whose skill is the fixture topic, or one that is down."""
     source, snapshot = "csv", "2026-04-02"
 
-    def __init__(self, down=False):
+    def __init__(self, down=False, undated=()):
         self.down = down
         self.terms = []
+        self.undated_items = set(undated)
 
     def search(self, term):
         self.terms.append(term)
@@ -159,12 +160,23 @@ def test_run_scores_coverage_with_the_catalog(db, monkeypatch):
     run_id = pipeline.run(db, AS_OF, client=client, catalog_fn=lambda c: cat)
 
     row = _score_row(db, run_id)
-    assert cat.terms == ["nostr relays"]
+    assert cat.terms == ["Nostr Relays"]  # the display name, as Curator's q needs it
     assert row["coverage"] == "covered" and "already covered" in row["labels"]
     assert row["breakdown"]["relevance"]["gap"] == 0.1
     assert row["breakdown"]["coverage_items"][0]["name"] == "Nostr 101"
     assert (row["breakdown"]["catalog_source"], row["breakdown"]["catalog_snapshot"]) == (
         "csv", "2026-04-02")
+    assert "catalog_undated" not in row["breakdown"]
+
+
+def test_run_records_undated_catalog_items(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+    cat = FakeCatalog(undated=["Untimed Workshop", "Odd Dates Lab"])
+
+    run_id = pipeline.run(db, AS_OF, client=client, catalog_fn=lambda c: cat)
+
+    assert _score_row(db, run_id)["breakdown"]["catalog_undated"] == 2
 
 
 def test_run_without_any_catalog_records_coverage_not_checked(db, monkeypatch):

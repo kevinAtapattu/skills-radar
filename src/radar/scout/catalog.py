@@ -20,7 +20,8 @@ from radar.common.config import require_env
 from radar.scout.text import plain
 from radar.scout.topics import canonical, load_aliases
 
-# 1,369 items were bulk-imported into Curator on this day, so it is not their release date.
+# A bulk import: 137 of the 1,369 items in the 2026-04-02 export have their first version on
+# this day, so for them it is not a release date. They count as old (present on every day).
 BULK_IMPORT = date(2020, 11, 19)
 TIMEOUT = 30          # seconds per Curator request
 MAX_ITEMS = 10        # matching items returned (and stored in the score breakdown)
@@ -41,16 +42,32 @@ class CatalogItem:
     name: str
     skills: list[str]
     description: str
-    inserted_at: date | None  # None: unknown (the 2020-11-19 bulk import)
+    inserted_at: date | None  # None: the 2020-11-19 bulk import, or no usable date
     type: str
 
 
-def _release_date(value: str | None) -> date | None:
-    """The date in an ISO timestamp, or None when missing or on the bulk-import day."""
-    if not value:
-        return None
-    day = date.fromisoformat(value[:10])
-    return None if day == BULK_IMPORT else day
+def _earliest(timestamps) -> date | None:
+    """The earliest date among ISO timestamps; missing or unparseable ones are skipped."""
+    days = []
+    for ts in timestamps:
+        try:
+            days.append(date.fromisoformat(str(ts)[:10]))
+        except (TypeError, ValueError):
+            continue  # a bad timestamp never crashes a run (decision 1)
+    return min(days, default=None)
+
+
+def _release(version_dates: list, fallback: list) -> tuple[date | None, bool]:
+    """(`inserted_at`, undated) from the versions' dates, else from `fallback` timestamps.
+
+    The release date is the first version's date. On the bulk-import day it is None but
+    the item is not undated: it is old and counts on every day. With no usable date at all
+    it is None and undated, so coverage can only reflect today's catalog for it.
+    """
+    first = _earliest(version_dates) or _earliest(fallback)
+    if first is None:
+        return None, True
+    return (None if first == BULK_IMPORT else first), False
 
 
 # --- matching ----------------------------------------------------------------------------
@@ -99,10 +116,25 @@ def _match(norm: _Normalised, forms: set[str]) -> str | None:
     return None
 
 
+@cache
+def _alias_targets() -> dict[str, str]:
+    """Normalised raw name -> the alias map's target in its raw spelling."""
+    return {canonical(raw, {}): target for raw, target in load_aliases().items()}
+
+
 def _terms(topic: dict) -> list[str]:
-    """The topic's canonical name and aliases, each once (compared normalised)."""
+    """Search terms in their display spellings, each once (compared normalised).
+
+    The topic's name and aliases, then each one's alias-map target ("RAG" ->
+    "Retrieval-Augmented Generation (RAG)"). Curator's `q` is a substring match on raw
+    text plus an exact skill match, so it needs these spellings, not the normalised
+    `canonical_name`; that is only searched when it adds a spelling none of them has.
+    """
+    raw = [topic.get("name"), *(topic.get("aliases") or [])]
+    raw += [_alias_targets().get(canonical(t, {})) for t in raw if t]
+    raw.append(topic.get("canonical_name"))
     out, seen = [], set()
-    for term in [topic.get("canonical_name") or topic.get("name"), *(topic.get("aliases") or [])]:
+    for term in raw:
         if term and (key := canonical(term, {})) not in seen:
             seen.add(key)
             out.append(term)
@@ -112,15 +144,16 @@ def _terms(topic: dict) -> list[str]:
 def coverage(topic: dict, as_of: date, catalog) -> tuple[str, list[CatalogItem]]:
     """(`covered` | `partial` | `none`, matching items) for `topic` in `catalog` on `as_of`.
 
-    Searches the topic's canonical name and each alias. `covered`: one of them equals an
-    item's skill or is a word or phrase in its name; `partial`: it appears only in
-    descriptions. Items first released after `as_of` are ignored, so backtests see the
-    catalog as it was. Items with no release date (`inserted_at` None, the 2020-11-19 bulk
-    import) are old, so they count on every day. Returns at most MAX_ITEMS items of the
+    Searches the topic's display name, aliases and their alias-map spellings (`_terms`).
+    `covered`: one of them equals an item's skill or is a word or phrase in its name;
+    `partial`: it appears only in descriptions. Matching is on normalised text on both
+    sides. Items first released after `as_of` are ignored, so backtests see the catalog as
+    it was. Items with `inserted_at` None (the 2020-11-19 bulk import, or no usable date,
+    which the catalog records in `undated_items`) count on every day. Returns at most MAX_ITEMS items of the
     winning level, newest first, with descriptions cut to DESCRIPTION_CHARS.
     """
     terms = _terms(topic)
-    forms = {f for t in terms for f in _forms(t)}
+    forms = {f for t in terms for f in _forms(t)}  # canonical_name is among them
     found: dict[str, list[CatalogItem]] = {"covered": [], "partial": []}
     seen = set()
     for term in terms:
@@ -143,10 +176,10 @@ class CuratorCatalog:
     """Curator's catalog API, with the auth and headers of catalog/scripts/fetch-catalog-data.js.
 
     Each term is fetched once per object (one run). HTTP and transport errors raise
-    CatalogError.
+    CatalogError. Names of items seen with no usable date are kept in `undated_items`.
     """
     source = "curator"
-    snapshot = None  # live: today's catalog, filtered by inserted_at in coverage()
+    snapshot = None  # live: today's catalog, filtered by release date in coverage()
 
     def __init__(self, url: str, access_key: str, secret_key: str, client: httpx.Client,
                  lti_id: str | None = None, lti_secret: str | None = None):
@@ -157,6 +190,7 @@ class CuratorCatalog:
         if lti_id or lti_secret:
             self.headers["X-SN-LTI"] = f"{lti_id or ''}:{lti_secret or ''}"
         self._cache: dict[str, list[CatalogItem]] = {}
+        self.undated_items: set[str] = set()
 
     def search(self, term: str) -> list[CatalogItem]:
         """Published items Curator returns for `q=term` (archived items excluded)."""
@@ -169,31 +203,41 @@ class CuratorCatalog:
                 raw = resp.json()["catalog_items"]
             except (httpx.HTTPError, ValueError, KeyError) as e:
                 raise CatalogError(f"Curator catalog search for {term!r} failed: {e}") from e
-            self._cache[term] = [_from_curator(r) for r in raw if _published(r)]
+            items = []
+            for r in raw:
+                # v3 already returns only published items by default; this is a guard.
+                if r.get("archived") or r.get("published") is False:
+                    continue
+                item, undated = _from_curator(r)
+                if undated:
+                    self.undated_items.add(item.name)
+                items.append(item)
+            self._cache[term] = items
         return self._cache[term]
 
 
-def _published(raw: dict) -> bool:
-    # Same filter as fetch-catalog-data.js: published, coming soon, or a published version.
-    latest = raw.get("latest_version") or {}
-    return not raw.get("archived") and bool(
-        raw.get("published") or raw.get("coming_soon") or latest.get("published"))
+def _from_curator(raw: dict) -> tuple[CatalogItem, bool]:
+    """(item, undated) from one v3 `catalog_items` entry (curator CatalogView.render_item).
 
-
-def _from_curator(raw: dict) -> CatalogItem:
+    v3 has no item-level `inserted_at`: `created_at` is the item row's insert time, and
+    `versions` holds each version's `inserted_at` (all null for a version-less item).
+    """
+    versions = [v.get("inserted_at") for v in raw.get("versions") or [] if isinstance(v, dict)]
+    inserted_at, undated = _release(versions, [raw.get("created_at")])
     return CatalogItem(
         name=raw.get("name") or "",
         skills=[s for s in raw.get("skills") or [] if isinstance(s, str)],
         description=plain(f"{raw.get('short_description') or ''} "
                           f"{raw.get('long_description') or ''}"),
-        inserted_at=_release_date(raw.get("inserted_at")),
-        type=raw.get("type") or "")
+        inserted_at=inserted_at,
+        type=raw.get("type") or ""), undated
 
 
 class CsvCatalog:
     """A CSV export of the catalog (the format of catalog_skills_network_<date>.csv).
 
-    Read once, on the first search. `inserted_at` is the earliest version's date.
+    Read once, on the first search. `inserted_at` is the earliest version's date. Names of
+    items with no usable date are kept in `undated_items` (filled on load).
     """
     source = "csv"
 
@@ -206,6 +250,7 @@ class CsvCatalog:
             mtime = self.path.stat().st_mtime if self.path.exists() else 0
             self.snapshot = datetime.fromtimestamp(mtime, UTC).date().isoformat()
         self._items: list[tuple[CatalogItem, _Normalised]] | None = None
+        self.undated_items: set[str] = set()
 
     def _load(self) -> list[tuple[CatalogItem, _Normalised]]:
         if self._items is None:
@@ -214,8 +259,14 @@ class CsvCatalog:
                     rows = list(csv.DictReader(f))
             except (OSError, csv.Error, UnicodeDecodeError) as e:
                 raise CatalogError(f"cannot read catalog CSV {self.path}: {e}") from e
-            items = [_from_csv(r) for r in rows if (r.get("Archived") or "").lower() != "true"]
-            self._items = [(i, _normalised(i)) for i in items]
+            self._items = []
+            for row in rows:
+                if (row.get("Archived") or "").lower() == "true":
+                    continue
+                item, undated = _from_csv(row)
+                if undated:
+                    self.undated_items.add(item.name)
+                self._items.append((item, _normalised(item)))
         return self._items
 
     def search(self, term: str) -> list[CatalogItem]:
@@ -224,16 +275,17 @@ class CsvCatalog:
         return [item for item, norm in self._load() if _match(norm, forms)]
 
 
-def _from_csv(row: dict) -> CatalogItem:
-    versions = _VERSION_DATE.findall(row.get("Versions") or "")
-    first = min(versions) if versions else row.get("Inserted at") or row.get("Created at")
+def _from_csv(row: dict) -> tuple[CatalogItem, bool]:
+    """(item, undated) from one export row."""
+    inserted_at, undated = _release(_VERSION_DATE.findall(row.get("Versions") or ""),
+                                    [row.get("Inserted at"), row.get("Created at")])
     return CatalogItem(
         name=row.get("Name") or "",
         skills=[s.strip() for s in (row.get("Skills") or "").split(",") if s.strip()],
         description=plain(f"{row.get('Short description') or ''} "
                           f"{row.get('Long description') or ''}"),
-        inserted_at=_release_date(first),
-        type=row.get("Type") or "")
+        inserted_at=inserted_at,
+        type=row.get("Type") or ""), undated
 
 
 def catalog_from_env(client: httpx.Client | None = None) -> CuratorCatalog | CsvCatalog | None:
