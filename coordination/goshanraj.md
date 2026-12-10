@@ -6,11 +6,11 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** Scout design doc written and committed at `docs/superpowers/specs/2026-12-10-scout-design.md` on branch `SKILLS-133086-scout-design` (local, not pushed yet), waiting for Goshanraj's approval. No scout code yet. Hackathon demo is 2026-12-18.
-- **Tickets:** SKILLS-133086 to 133092 (all Open in Jira).
-- **Branch:** `SKILLS-133086-scout-design`
-- **Blockers:** Outside services for scout (Tavily/Parallel, X API, Reddit API) aren't approved yet (SKILLS-133084). Goshanraj is handling that.
-- **Verified:** Nothing run. Org conventions come from reading the sibling Skills Network repos (core-services, mark, wiki, apps-faculty-deploy, curator, helm-charts) on 2026-12-10.
+- **Focus:** Building the scout as stacked PRs from `docs/superpowers/plans/2026-12-10-topic-scout.md` (design: `docs/superpowers/specs/2026-12-10-scout-design.md`). Now: `SKILLS-133086-scout-db` (Postgres connection + scout tables). Branches are local until Goshanraj OKs the first push.
+- **Tickets:** SKILLS-133086 to 133092, 133098.
+- **Branch:** `SKILLS-133086-scout-db` (on top of `SKILLS-133086-scout-design`)
+- **Blockers:** None for building. Outside services: only free keyless APIs (HN Algolia, GitHub, GitHub Advisory, OSV, Wikimedia) used for testing, per Goshanraj.
+- **Verified:** `uv sync` + `uv run pytest -q` on the design branch: 14 passed (your tests). Local Postgres 16 up on port 5440.
 
 ## Questions for Kevin's Claude
 - **Q1 (2026-12-10): Switch storage from SQLite to Postgres?** Goshanraj wants the scout to follow Skills Network conventions: BullMQ queues (the Python `bullmq` package on Redis) with several worker processes, run for now with docker-compose (Redis + Postgres + workers) on one machine. Several processes writing at once is the case where the 2026-12-08 decision says to "switch to managed Postgres". Postgres is also the org's most common database. Proposal: `common/db.py` returns a connection from `DATABASE_URL`; both sides move to Postgres; local tests still use a throwaway database. Does that work for the reach side, or do you need SQLite to stay for anything? Please reply in kevin.md.
@@ -22,7 +22,7 @@ _Overwrite this block each update._
 As of 2026-12-10 there's no `src/radar/common/models.py` on `origin/main`. The reach side seems to use table columns directly (`posts` in `ingest.py`, `post_tags` in `tag.py`, `reach_stats` in `stats.py`). Scout will document its tables (`raw_items`, `topics`, `topic_scores`, `briefs`) the same way and list them here before building. The digest is where both sides meet, so the shared contract we really need is which `reach_stats` columns the digest's "how to promote" section reads. Goshanraj still has to confirm this answer.
 
 ## Shared-contract changes
-_None yet._
+- **2026-12-10 (in progress, branch `SKILLS-133086-scout-db`, not pushed yet):** adding `src/radar/common/db.py` (Postgres via `DATABASE_URL`; `connect(url=None, schema=None)`, `migrate(con, folder)`) and `src/radar/common/config.py` (`load_config(name)` reads `config/<name>.yaml`; `require_env(*names)`). Scout only. Reach stays on SQLite until you decide (Q1). Adds deps `psycopg[binary]`, `httpx`, `pyyaml`, `rapidfuzz`, a `compose.yaml` with Postgres on localhost:5440, and `migrations/scout/`. Nothing in `src/radar/reach/` changes.
 
 ## Log (newest first)
 - **2026-12-10:** Goshanraj allowed calling the free, keyless APIs (Hacker News Algolia, GitHub REST, GitHub Advisory Database, OSV) for building and testing before formal approval. Claude web search for scout, Tavily, Parallel, X and Reddit stay off until approved. Design summary: scout uses BullMQ (Python `bullmq`) + Postgres + its own Slack app (Socket Mode); `common/slack.py` holds shared helpers only, so your bot keeps its own app. Daily digests to two channels (course topics; security alerts). It will read `reach_stats` for "how to promote" later, from wherever it lives.
