@@ -7,6 +7,7 @@ from radar.scout import cluster as cluster_mod
 from radar.scout.cluster import cluster
 from radar.scout.items import RawItem, save_activity, save_items
 from radar.scout.runs import start_run
+from radar.scout.text import plain
 
 AS_OF = date(2026, 12, 9)
 NOON = datetime(2026, 12, 9, 12, tzinfo=UTC)
@@ -248,13 +249,13 @@ def test_prompt_strips_html(db, monkeypatch):
 
 
 def test_plain_drops_a_tag_cut_off_by_the_excerpt():
-    assert cluster_mod._plain('Read <a href="https://exa', 300) == "Read"
+    assert plain('Read <a href="https://exa', 300) == "Read"
 
 
 def test_plain_keeps_angle_brackets_that_are_not_html():
-    assert cluster_mod._plain("Rust's Vec<T> and Option<i32> when x < y") == \
+    assert plain("Rust's Vec<T> and Option<i32> when x < y") == \
         "Rust's Vec<T> and Option<i32> when x < y"
-    assert cluster_mod._plain("<P>One<br>two <PRE><CODE>x</code></pre>") == "One two x"
+    assert plain("<P>One<br>two <PRE><CODE>x</code></pre>") == "One two x"
 
 
 def test_cluster_asks_for_large_replies(db, monkeypatch):

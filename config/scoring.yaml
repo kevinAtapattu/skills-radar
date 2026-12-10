@@ -1,0 +1,9 @@
+urgency: {w_g: 0.5, w_p: 0.3, w_b: 0.2, ratio_cap_log2: 4, z_min: 3}
+newness: {scale: 50}
+relevance: {w_teachable: 0.35, w_learn: 0.25, w_gap: 0.25, w_demand: 0.15}
+gap: {none: 1.0, partial: 0.5, covered: 0.1}
+topic_type: {framework_tool: 1.0, technique: 0.9, concept: 0.7, model_release: 0.6, news: 0.4}
+min_items: 2
+min_authors: 2
+briefs_per_day: 5
+resend: {mention_ratio: 2.0, min_days: 3}
