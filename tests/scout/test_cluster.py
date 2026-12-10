@@ -1,5 +1,5 @@
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -9,7 +9,7 @@ from radar.scout.items import RawItem, save_activity, save_items
 from radar.scout.runs import start_run
 
 AS_OF = date(2026, 12, 9)
-NOON = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+NOON = datetime(2026, 12, 9, 12, tzinfo=UTC)
 
 
 def _story(db, run_id, ext, *, title="A story", text="", url=None, points=0,

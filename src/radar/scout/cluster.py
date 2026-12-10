@@ -8,7 +8,7 @@ import html
 import json
 import re
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from radar.common.config import load_config
@@ -126,7 +126,7 @@ def cluster(con, run_id: int, as_of: date, prior_fn: Callable[[list[str], date],
     `dropped` (non-tech items) and `unassigned` (items the LLM left without a topic; they are
     offered again next run).
     """
-    end = datetime.combine(as_of + timedelta(days=1), time(), timezone.utc)
+    end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     mode = con.execute("select mode from runs where run_id = %s", (run_id,)).fetchone()["mode"]
     hn = load_config("sources")["hn"]
     candidates = con.execute(_CANDIDATES, {
@@ -142,7 +142,7 @@ def cluster(con, run_id: int, as_of: date, prior_fn: Callable[[list[str], date],
 
     system = PROMPT_FILE.read_text()
     priors: dict[str, int] = {}  # one prior_fn call per new name, however many items share it
-    offer_start = datetime.combine(as_of - timedelta(days=OFFER_DAYS), time(), timezone.utc)
+    offer_start = datetime.combine(as_of - timedelta(days=OFFER_DAYS), time(), UTC)
     for start in range(0, len(todo), batch_size):
         batch = todo[start:start + batch_size]
         # Re-read each batch, so topics created by earlier batches are offered too.
