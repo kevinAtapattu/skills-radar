@@ -1,0 +1,35 @@
+# Replay windows for `radar-scout backtest --all` (spec §7). One window per positive in
+# backtest/topics.yaml with a hype_date: 14 days before it to 7 days after. Jev uses the spec's
+# 2026-09-08..2026-09-22 window. Each window replays into its own schema, bt_<name>.
+# Undated positives (RAG, LangGraph / agentic AI, CrewAI, LLM fine-tuning, uv, Claude Code)
+# have no window; the pooled report shows their best rank in each window instead.
+
+- name: graphrag
+  topic: GraphRAG
+  start: 2024-06-18
+  end: 2024-07-09
+
+- name: nist_pqc
+  topic: NIST post-quantum standards
+  start: 2024-07-30
+  end: 2024-08-20
+
+- name: mcp
+  topic: MCP
+  start: 2024-11-11
+  end: 2024-12-02
+
+- name: openai_agents_sdk
+  topic: OpenAI Agents SDK
+  start: 2025-02-25
+  end: 2025-03-18
+
+- name: a2a
+  topic: A2A
+  start: 2025-03-26
+  end: 2025-04-16
+
+- name: jev
+  topic: Jev
+  start: 2026-09-08
+  end: 2026-09-22
