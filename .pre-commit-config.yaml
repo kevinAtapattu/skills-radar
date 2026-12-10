@@ -1,0 +1,18 @@
+# Install once:        uv run pre-commit install
+# Check every file:    uv run pre-commit run --all-files
+# CI runs the same hooks (.github/workflows/ci.yml).
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+
+  - repo: https://github.com/ibm/detect-secrets
+    rev: f4b775c5c7adcebba29eb6d8bd3f641181ee4bfe # master on 2026-11-02; the IBM fork has no newer tag
+    hooks:
+      - id: detect-secrets
+        args: [--baseline, .secrets.baseline, --use-all-plugins, --fail-on-unaudited]

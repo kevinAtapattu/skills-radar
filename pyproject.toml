@@ -19,7 +19,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.7",
 ]
 
 [project.scripts]
@@ -29,3 +31,13 @@ radar-tag = "radar.reach.tag:main"
 radar-ask = "radar.reach.ask:main"
 radar-research = "radar.reach.research:main"
 radar-refresh = "radar.reach.refresh:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# E501: long lines wait for a one-time `ruff format` of the whole repo.
+# B905: zip() without strict= is fine here.
+ignore = ["E501", "B905"]
