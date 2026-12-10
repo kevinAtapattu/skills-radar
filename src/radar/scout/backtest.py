@@ -24,6 +24,7 @@ from psycopg import sql
 from radar.common.config import load_config
 from radar.common.db import connect, migrate
 from radar.scout import pipeline
+from radar.scout.catalog import BULK_IMPORT, catalog_from_env
 from radar.scout.cluster import candidates
 from radar.scout.collect import hn, make_client
 from radar.scout.text import plain
@@ -206,10 +207,11 @@ def replay(start: date, end: date, schema: str, topics_path: Path = TOPICS_FILE,
             cluster_fn = pipeline.default_cluster_fn(client)
         pipeline.backfill(con, start, days=backfill_days, client=client, cluster_fn=cluster_fn,
                           sources=REPLAY_SOURCES)
+        catalog = catalog_from_env(client)  # one catalog (and Curator cache) for every day
         day = start
         while day <= end:
             pipeline.run(con, day, mode="backtest", client=client, cluster_fn=cluster_fn,
-                         sources=REPLAY_SOURCES)
+                         sources=REPLAY_SOURCES, catalog_fn=lambda _client: catalog)
             day += timedelta(days=1)
     finally:
         con.close()
@@ -234,6 +236,28 @@ join topic_scores s using (run_id)
 join topics t using (topic_id)
 order by r.as_of, rank
 """
+
+
+# Each scored day's catalog, from one score row of the day's latest run (a run's rows share it).
+_CATALOG_DAYS = """
+select distinct on (r.as_of) r.as_of, s.breakdown->>'catalog_source' as source,
+       s.breakdown->>'catalog_snapshot' as snapshot
+from (""" + _DAY_RUNS + """) r
+join topic_scores s using (run_id)
+order by r.as_of
+"""
+
+
+def catalog_days(con) -> list[str | None]:
+    """Per scored day, oldest first: the catalog coverage was checked against
+    (`curator` or `csv snapshot <date>`), or None when it was not checked."""
+    out = []
+    for row in con.execute(_CATALOG_DAYS):
+        if row["source"] == "csv":
+            out.append(f"csv snapshot {row['snapshot']}")
+        else:
+            out.append(row["source"])
+    return out
 
 
 def daily_top(con, n: int = 10) -> list[dict]:
@@ -466,6 +490,7 @@ def aggregate(results: list[dict]) -> dict:
         "jev_bar": jev["jev_bar"] if jev else None,
         "jev_bar_days": jev["jev_bar_days"] if jev else None,
         "undated": undated,
+        "catalog": [day for r in results for day in r["metrics"].get("catalog") or []],
     }
 
 
@@ -539,15 +564,28 @@ def _pass_bar(m: dict, keyword_mode: bool) -> list[str]:
     return lines + _table(["check", "value", "n", "result"], rows)
 
 
-def _header(title: str, context: dict | None, coverage_checked: bool) -> list[str]:
+def _catalog_note(catalog: list[str | None] | None) -> list[str]:
+    """Which catalog coverage was checked against (see `catalog_days`), and on how many days."""
+    checked = sorted({c for c in catalog or [] if c})
+    if not checked:
+        return ["> **Catalog coverage not checked**: every topic was scored with coverage "
+                "`none` (gap 1.0), so already-covered topics are not ranked down.", ""]
+    note = (f"> **Catalog: {', '.join(checked)}**. Items first released after a day are "
+            f"ignored on that day; items with no release date (the {BULK_IMPORT} bulk "
+            f"import) count on every day.")
+    unchecked = sum(1 for c in catalog if c is None)
+    if unchecked:
+        note += (f" Coverage was not checked on {unchecked} of {len(catalog)} scored days "
+                 "(catalog error; scored with coverage `none`).")
+    return [note, ""]
+
+
+def _header(title: str, context: dict | None, catalog: list[str | None] | None) -> list[str]:
     lines = [f"# {title}", ""]
     lines += [f"- {key}: {_fmt(value)}" for key, value in (context or {}).items()]
     if context:
         lines.append("")
-    if not coverage_checked:
-        lines += ["> **Catalog coverage not checked**: every topic was scored with coverage "
-                  "`none` (gap 1.0), so already-covered topics are not ranked down.", ""]
-    return lines
+    return lines + _catalog_note(catalog)
 
 
 def _mainstream_cell(row: dict) -> str:
@@ -558,11 +596,14 @@ def _mainstream_cell(row: dict) -> str:
 
 
 def write_report(metrics: dict, daily_top: list[dict], path: Path,
-                 coverage_checked: bool = False, context: dict | None = None,
+                 catalog: list[str | None] | None = None, context: dict | None = None,
                  keyword_mode: bool = False) -> None:
-    """Write one window's markdown report: metrics with n, pass bar, per topic, stages, top 10."""
+    """Write one window's markdown report: metrics with n, pass bar, per topic, stages, top 10.
+
+    `catalog` is `catalog_days()` of the replay; None or all-None says coverage was not checked.
+    """
     m = metrics
-    lines = _header("Scout backtest report", context, coverage_checked)
+    lines = _header("Scout backtest report", context, catalog)
     lines += [f"- window: {_fmt(m['window'][0])} to {_fmt(m['window'][1])} ({m['days']} days)",
               f"- positives in window: {_fmt(m['positives_in_window'])}", ""]
     lines += ["## Metrics", ""] + _metrics_table(m) + [""]
@@ -604,10 +645,13 @@ def write_report(metrics: dict, daily_top: list[dict], path: Path,
 
 
 def write_aggregate_report(agg: dict, results: list[dict], path: Path,
-                           coverage_checked: bool = False, keyword_mode: bool = False) -> None:
-    """Write the report pooling every window: metrics with n, pass bar, windows, positives."""
+                           keyword_mode: bool = False) -> None:
+    """Write the report pooling every window: metrics with n, pass bar, windows, positives.
+
+    The catalog note uses `agg["catalog"]` (every window's `catalog_days`).
+    """
     k = agg["k"]
-    lines = _header("Scout backtest: all windows", None, coverage_checked)
+    lines = _header("Scout backtest: all windows", None, agg.get("catalog"))
     lines += ["## Pooled metrics", ""] + _metrics_table(agg) + [""]
     lines += _pass_bar(agg, keyword_mode)
 
@@ -661,13 +705,14 @@ def run_backtest(start: date, end: date, schema: str | None = None, keyword: boo
     con = connect(url, schema)
     try:
         metrics = evaluate(con, topics)
+        metrics["catalog"] = catalog_days(con)
         top = daily_top(con)
     finally:
         con.close()
     filled = sorted(t["name"] for t in topics if t.get("mainstream_source") == "wikimedia"
                     and t["mainstream_date"] is not None)
     write_report(metrics, top, report_path or REPORT_DIR / f"report_{schema}.md",
-                 keyword_mode=keyword, context={
+                 catalog=metrics["catalog"], keyword_mode=keyword, context={
                      "schema": schema,
                      "clustering": "keyword (backtest/topics.yaml)" if keyword else "LLM",
                      "mainstream dates from Wikimedia this run": ", ".join(filled) or "none",

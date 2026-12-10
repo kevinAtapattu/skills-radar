@@ -1,0 +1,19 @@
+{
+  "catalog_items": [
+    {"id": 1, "name": "Build Agents with Jev", "type": "guided_project", "skills": ["Jev", "Python"],
+     "short_description": "Hands-on project with an invented framework.",
+     "long_description": "<p>Wire up a small agent.</p>",
+     "inserted_at": "2026-09-20T10:05:00", "published": true, "archived": false},
+    {"id": 2, "name": "Data Pipelines in Practice", "type": "course", "skills": ["Data Engineering"],
+     "short_description": "Move data reliably.",
+     "long_description": "<p>Mentions Jev once, in passing.</p>",
+     "inserted_at": "2025-05-02T09:10:00", "published": true, "archived": false},
+    {"id": 3, "name": "Python for Data Science", "type": "course", "skills": ["Python"],
+     "short_description": "Start with Python.", "long_description": "<p>Invented.</p>",
+     "inserted_at": "2020-11-19T05:28:26", "published": false,
+     "latest_version": {"published": true}, "archived": false},
+    {"id": 4, "name": "Jev Draft", "type": "course", "skills": ["Jev"],
+     "short_description": "Not published yet.", "long_description": "",
+     "inserted_at": "2026-01-01T00:00:00", "published": false, "archived": false}
+  ]
+}
