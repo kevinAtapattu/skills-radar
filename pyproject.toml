@@ -35,6 +35,7 @@ radar-tag = "radar.reach.tag:main"
 radar-ask = "radar.reach.ask:main"
 radar-research = "radar.reach.research:main"
 radar-refresh = "radar.reach.refresh:main"
+radar-scout = "radar.scout.cli:main"
 
 [tool.ruff]
 line-length = 100
