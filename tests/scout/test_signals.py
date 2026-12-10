@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 
 from radar.scout.items import RawItem, save_activity, save_items
 from radar.scout.runs import start_run
@@ -8,7 +8,7 @@ AS_OF = date(2026, 12, 9)
 
 
 def _at(day: date, hour: int = 12) -> datetime:
-    return datetime.combine(day, time(hour), timezone.utc)
+    return datetime.combine(day, time(hour), UTC)
 
 
 def _topic(db, name, kind="course"):

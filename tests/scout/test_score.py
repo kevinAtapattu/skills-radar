@@ -1,13 +1,20 @@
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
 from radar.scout.items import RawItem, save_activity, save_items
 from radar.scout.runs import start_run
-from radar.scout.score import (learn_intent, newness, relevance, score_topics, stage, teachable,
-                               urgency)
+from radar.scout.score import (
+    learn_intent,
+    newness,
+    relevance,
+    score_topics,
+    stage,
+    teachable,
+    urgency,
+)
 from radar.scout.signals import compute_signals
 
 AS_OF = date(2026, 12, 9)
@@ -101,7 +108,7 @@ def test_stage():
 # --- score_topics ------------------------------------------------------------------------
 
 def _at(day: date, hour: int = 12) -> datetime:
-    return datetime.combine(day, time(hour), timezone.utc)
+    return datetime.combine(day, time(hour), UTC)
 
 
 def _days_ago(n: int) -> date:

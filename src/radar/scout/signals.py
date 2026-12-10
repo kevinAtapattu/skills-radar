@@ -4,7 +4,7 @@ Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.5 (inputs). A mentio
 created that UTC day, or one comment that day on one of the topic's items. Nothing dated after
 `as_of` is read, so a backtest sees only what was known that day.
 """
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 # Course topics with an item created in days 0-2 (as_of - 2 .. as_of).
 _ACTIVE = """
@@ -61,7 +61,7 @@ def compute_signals(con, run_id: int, as_of: date, days: int = 31) -> int:
     rows in the window are replaced, so a re-run for the same `as_of` gives the same rows.
     `run_id` is unused; it keeps the stage signature `f(con, run_id, as_of)`. Commits.
     """
-    end = datetime.combine(as_of + timedelta(days=1), time(), timezone.utc)
+    end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     recent = end - timedelta(days=3)
     start = as_of - timedelta(days=days - 1)
     topics = [r["topic_id"] for r in con.execute(_ACTIVE, {"recent": recent, "end": end})]

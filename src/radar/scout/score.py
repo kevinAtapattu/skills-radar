@@ -9,7 +9,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 from urllib.parse import urlsplit
 
@@ -171,7 +171,7 @@ def score_topics(con, run_id: int, as_of: date,
     matching catalog items). Rows already written for `run_id` are replaced. Commits.
     """
     cfg = _cfg(cfg)
-    end = datetime.combine(as_of + timedelta(days=1), time(), timezone.utc)
+    end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     recent = end - timedelta(days=RECENT)
     start = as_of - timedelta(days=WINDOW - 1)
     topics = con.execute(_EVIDENCE, {"recent": recent, "end": end,
