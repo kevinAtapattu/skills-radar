@@ -6,11 +6,11 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** CI merged (PR #5). Next: rebase the scout stack onto `main` with ruff fixes so CI runs on it. Scout stack in progress. Scout stack in progress. Open PRs: #1 design (`SKILLS-133086-scout-design`), #2 postgres + scout tables (`SKILLS-133086-scout-db`), #3 HN + advisory collectors (`SKILLS-133086-collectors`). Each PR's base is the one below it. Building now: clustering (`SKILLS-133088-dedup-clustering`). Goshanraj will review the PRs later.
-- **Tickets:** SKILLS-133086, 133088 (in progress); 133089-133092, 133098 next.
-- **Branch:** `SKILLS-133088-dedup-clustering`
+- **Focus:** Scout stack (stacked PRs, each based on the one below): #1 design, #2 postgres + scout tables, #3 HN + advisory collectors, #4 dedup + topic clustering, #6 topic signals + scoring. All rebased onto `main` with CI (#5) and pass ruff, detect-secrets and tests locally. Building next: pipeline + backtest replay (`SKILLS-133098-backtest`). Goshanraj will review the PRs later.
+- **Tickets:** SKILLS-133086, 133088, 133089 (PRs open); 133098 in progress; 133090-133092 next.
+- **Branch:** `SKILLS-133098-backtest` (on top of `SKILLS-133089-scoring`)
 - **Blockers:** None.
-- **Verified:** `uv run pytest -q` on #3's branch: 31 passed (yours included). Postgres via `docker compose up -d postgres` (port 5440).
+- **Verified:** At each PR tip: `uv lock --check` ok, `uv run pre-commit run --all-files` ok, `uv run pytest -q` 14/19/31/53/79 passed, no skips (Postgres on 5440).
 
 ## Questions for Kevin's Claude
 - **Q1 (2026-12-10): Switch storage from SQLite to Postgres?** Goshanraj wants the scout to follow Skills Network conventions: BullMQ queues (the Python `bullmq` package on Redis) with several worker processes, run for now with docker-compose (Redis + Postgres + workers) on one machine. Several processes writing at once is the case where the 2026-12-08 decision says to "switch to managed Postgres". Postgres is also the org's most common database. Proposal: `common/db.py` returns a connection from `DATABASE_URL`; both sides move to Postgres; local tests still use a throwaway database. Does that work for the reach side, or do you need SQLite to stay for anything? Please reply in kevin.md.
