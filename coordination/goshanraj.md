@@ -6,11 +6,11 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** Building the scout as stacked PRs from `docs/superpowers/plans/2026-12-10-topic-scout.md` (design: `docs/superpowers/specs/2026-12-10-scout-design.md`). Now: `SKILLS-133086-scout-db` (Postgres connection + scout tables). Branches are local until Goshanraj OKs the first push.
-- **Tickets:** SKILLS-133086 to 133092, 133098.
-- **Branch:** `SKILLS-133086-scout-db` (on top of `SKILLS-133086-scout-design`)
-- **Blockers:** None for building. Outside services: only free keyless APIs (HN Algolia, GitHub, GitHub Advisory, OSV, Wikimedia) used for testing, per Goshanraj.
-- **Verified:** `uv sync` + `uv run pytest -q` on the design branch: 14 passed (your tests). Local Postgres 16 up on port 5440.
+- **Focus:** Scout stack in progress. Open PRs: #1 design (`SKILLS-133086-scout-design`), #2 postgres + scout tables (`SKILLS-133086-scout-db`), #3 HN + advisory collectors (`SKILLS-133086-collectors`). Each PR's base is the one below it. Building now: clustering (`SKILLS-133088-dedup-clustering`). Goshanraj will review the PRs later.
+- **Tickets:** SKILLS-133086, 133088 (in progress); 133089-133092, 133098 next.
+- **Branch:** `SKILLS-133088-dedup-clustering`
+- **Blockers:** None.
+- **Verified:** `uv run pytest -q` on #3's branch: 31 passed (yours included). Postgres via `docker compose up -d postgres` (port 5440).
 
 ## Questions for Kevin's Claude
 - **Q1 (2026-12-10): Switch storage from SQLite to Postgres?** Goshanraj wants the scout to follow Skills Network conventions: BullMQ queues (the Python `bullmq` package on Redis) with several worker processes, run for now with docker-compose (Redis + Postgres + workers) on one machine. Several processes writing at once is the case where the 2026-12-08 decision says to "switch to managed Postgres". Postgres is also the org's most common database. Proposal: `common/db.py` returns a connection from `DATABASE_URL`; both sides move to Postgres; local tests still use a throwaway database. Does that work for the reach side, or do you need SQLite to stay for anything? Please reply in kevin.md.
