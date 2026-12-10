@@ -149,9 +149,9 @@ Main tables:
 
 Dedup works at three levels:
 1. **Items.** The same post from the same source is stored once (unique keys above). The same URL from two sources is stored once per source, and each counts toward its own source's signals. Before calling the LLM, an unassigned item whose `url_norm` matches an already-assigned item inherits that topic.
-2. **Topic names.**
-   - New candidate names are normalized: lowercase, strip versions and punctuation, and map through the 518-entry canonical skill map in `skill-deduplication/changes_corrected.json`, copied into `config/skill_aliases.json`.
-   - Then a fuzzy match (Levenshtein similarity ≥ 0.85, as in `skill-deduplication/course-browser.html`) picks the 20 closest known topics.
+2. **Topic names** (rules tightened in review, 2026-12-10, so new model generations are never merged into old ones).
+   - New candidate names are normalized: lowercase; strip only dotted v-versions (`v0.2`); drop punctuation except `+#`; collapse whitespace. Then they're mapped through the canonical skill map from `skill-deduplication/changes_corrected.json`, copied into `config/skill_aliases.json`. Model-family entries such as "Llama" → "LlamaIndex" and "DeepSeek-R1" were removed.
+   - A name merges into an existing topic automatically only on an exact canonical or alias match, or when all three hold: Levenshtein ratio ≥ 0.90, both names ≥ 8 characters, and the same numbers in both ("Claude Opus 5" never merges into "Claude Opus 4"). Otherwise the LLM decides.
 3. **Topic meaning.** Claude gets a batch of new items (title + excerpt, about 100 per call) and, for each, the shortlisted known topics. It must either reuse an existing `topic_id`, create a new topic (name, one-line description, `kind`, and topic type: `framework_tool`, `technique`, `model_release`, `concept` or `news`; see §6.5), or mark the item "not tech" so it's dropped. It returns JSON via `ask_json`; the prompt lives at `prompts/cluster_v1.md`. "Jev decision model" and "TypeSafe Jev" end up as one topic, with the second name added to `aliases`.
 
 If the topic list grows past about 500 and the fuzzy shortlist misses meaning-level matches, add a small local embedding model to build the shortlist. It runs on our own machine, so it needs no new service approval. It isn't needed for the first version.
