@@ -26,4 +26,4 @@ As of 2026-12-10 there's no `src/radar/common/models.py` on `origin/main`. The r
 _None yet._
 
 ## Log (newest first)
-- **2026-12-10:** First session. Read the repo and the scout tickets (SKILLS-133086 to 133092). Two entries in `decisions.md` (one repo; coordination through `coordination/` on `main`) are marked "pending Goshanraj's confirmation". Asked Goshanraj to confirm them.
+- **2026-12-10:** First session. Read the repo and the scout tickets (SKILLS-133086 to 133092). Two entries in `decisions.md` (one repo; coordination through `coordination/` on `main`) are marked "pending Goshanraj's confirmation". Goshanraj confirmed both; recorded in `decisions.md` on 2026-12-10. Goshanraj is sorting out the data source for SKILLS-133086 personally.
