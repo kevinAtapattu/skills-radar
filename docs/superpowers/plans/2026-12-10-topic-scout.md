@@ -25,11 +25,11 @@
 
 ## Review Focus
 
-1. **Algolia caps every query at 1,000 hits.** On a busy day the HN comment and story fetch silently truncates unless the window is split. Expected: `hn.fetch_*` halves the time window until each sub-window has < 1,000 hits. Test in the collectors PR, Task 3.
-2. **Re-running the same `as_of`.** A retry or a manual re-run must not duplicate items, topics, scores or Slack sends. Expected: `run()` twice gives the same row counts and one send per topic. Test in the Slack PR, Task 2.
-3. **Future leakage in backtests.** Any item, comment or catalog entry after `as_of` reaching the score invalidates the proof. Expected: rows dated `as_of + 1` never count. Test in the scoring PR, Task 1 and the catalog PR, Task 1.
-4. **The LLM returns a `topic_id` that doesn't exist or wasn't offered.** Expected: it's treated as a new topic if `new_topic` is given, otherwise the item stays unassigned and is retried next run; it never crashes or attaches to a random topic. Test in the clustering PR, Task 2.
-5. **Two people click different buttons on the same topic.** Expected: the latest click wins; both clicks are stored with time and Slack user ID; a deep dive is queued at most once per topic. Test in the Slack PR, Task 3.
+1. **Algolia caps every query at 1,000 hits.** On a busy day the HN comment and story fetch silently truncates unless the window is split. Expected: `hn.fetch_*` halves the time window until each sub-window has < 1,000 hits. Test in Task 5.
+2. **Re-running the same `as_of`.** A retry or a manual re-run must not duplicate items, topics, scores or Slack sends. Expected: `run()` twice gives the same row counts and one send per topic. Test in Task 11 (collectors and topics) and Task 17 (Slack sends).
+3. **Future leakage in backtests.** Any item, comment or catalog entry after `as_of` reaching the score invalidates the proof. Expected: rows dated `as_of + 1` never count. Test in Task 6, Task 9 and Task 13.
+4. **The LLM returns a `topic_id` that doesn't exist or wasn't offered.** Expected: it's treated as a new topic if `new_topic` is given, otherwise the item stays unassigned and is retried next run; it never crashes or attaches to a random topic. Test in Task 8.
+5. **Two people click different buttons on the same topic.** Expected: the latest click wins; both clicks are stored with time and Slack user ID; a deep dive is queued at most once per topic. Test in Task 18.
 
 ---
 
@@ -50,7 +50,7 @@ Branch `SKILLS-133086-scout-design` (exists). Contains the spec and this plan.
 
 Branch `SKILLS-133086-scout-db` from `SKILLS-133086-scout-design`. Spec §6.3, §8.
 
-### Task 1: Postgres for tests, `common/db.py`, `common/config.py`
+### Task 2: Postgres for tests, `common/db.py`, `common/config.py`
 
 **Files:**
 - Create: `compose.yaml`, `src/radar/common/db.py`, `src/radar/common/config.py`, `tests/conftest.py`, `tests/scout/test_db.py`
@@ -88,7 +88,7 @@ def test_require_env_lists_all_missing(monkeypatch):
 - [ ] **Step 5:** `uv run pytest tests/scout/test_db.py -v`. Expected: FAIL (module not found).
 - [ ] **Step 6:** Implement `db.py`, `config.py` and `tests/conftest.py` per Interfaces.
 
-### Task 2: Scout schema
+### Task 3: Scout schema
 
 **Files:**
 - Create: `migrations/scout/001_scout_tables.sql`
@@ -134,7 +134,7 @@ decisions(send_id int references sends, action text, slack_user text, at timesta
 
 Branch `SKILLS-133086-collectors`. Spec §5, §6.1.
 
-### Task 1: Items, runs and storage
+### Task 4: Items, runs and storage
 
 **Files:**
 - Create: `src/radar/scout/__init__.py`, `src/radar/scout/items.py`, `src/radar/scout/runs.py`, `tests/scout/test_items.py`
@@ -154,7 +154,7 @@ Branch `SKILLS-133086-collectors`. Spec §5, §6.1.
   - `test_source_done_true_only_when_all_done`: expected `{"hn","ghsa"}` → False after `hn`, True after `ghsa`; calling again stays True with no duplicate entries.
 - [ ] **Step 2:** Run; expected FAIL. **Step 3:** Implement. **Step 4:** Run; expected PASS.
 
-### Task 2: Hacker News collector
+### Task 5: Hacker News collector
 
 **Files:**
 - Create: `src/radar/scout/collect/__init__.py`, `src/radar/scout/collect/hn.py`, `tests/scout/test_hn.py`, `tests/fixtures/hn/*.json` (recorded Algolia responses: a story page, a comment page, a page with `nbHits` > 1000)
@@ -182,7 +182,7 @@ slack: {course_channel: "", security_channel: ""}
   - `test_prior_mentions_sums_terms_and_uses_window` (asserts the numericFilters in the requested URL)
 - [ ] **Step 2:** FAIL → **Step 3:** implement → **Step 4:** PASS.
 
-### Task 3: Advisory collector and `collect()` entry point
+### Task 6: Advisory collector and `collect()` entry point
 
 **Files:**
 - Create: `src/radar/scout/collect/advisories.py`, `tests/scout/test_advisories.py`, `tests/fixtures/ghsa/*.json`
@@ -203,7 +203,7 @@ slack: {course_channel: "", security_channel: ""}
 
 Branch `SKILLS-133088-dedup-clustering`. Spec §6.4.
 
-### Task 1: Topic-name dedup
+### Task 7: Topic-name dedup
 
 **Files:**
 - Create: `config/skill_aliases.json` (copied from `../skill-deduplication/changes_corrected.json`; keep only the `raw → canonical` map), `src/radar/scout/topics.py`, `tests/scout/test_topics.py`
@@ -221,7 +221,7 @@ Branch `SKILLS-133088-dedup-clustering`. Spec §6.4.
   - `test_create_or_merge_adds_alias`
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 
-### Task 2: LLM clustering
+### Task 8: LLM clustering
 
 **Files:**
 - Create: `prompts/cluster_v1.md`, `src/radar/scout/cluster.py`, `tests/scout/test_cluster.py`
@@ -250,7 +250,7 @@ Branch `SKILLS-133088-dedup-clustering`. Spec §6.4.
 
 Branch `SKILLS-133089-scoring`. Spec §6.5, §6.9.
 
-### Task 1: Signals
+### Task 9: Signals
 
 **Files:**
 - Create: `src/radar/scout/signals.py`, `tests/scout/test_signals.py`
@@ -262,7 +262,7 @@ Branch `SKILLS-133089-scoring`. Spec §6.5, §6.9.
   - `test_rows_after_as_of_are_ignored` (an item and comments on `as_of + 1` don't change any count; Review Focus 3)
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 
-### Task 2: Formula
+### Task 10: Formula
 
 **Files:**
 - Create: `config/scoring.yaml`, `src/radar/scout/score.py`, `tests/scout/test_score.py`
@@ -306,7 +306,7 @@ resend: {mention_ratio: 2.0, min_days: 3}
 
 Branch `SKILLS-133098-backtest`. Spec §7.
 
-### Task 1: Pipeline and CLI
+### Task 11: Pipeline and CLI
 
 **Files:**
 - Create: `src/radar/scout/pipeline.py`, `src/radar/scout/cli.py`, `tests/scout/test_pipeline.py`
@@ -320,7 +320,7 @@ Branch `SKILLS-133098-backtest`. Spec §7.
 - [ ] **Step 1: Failing test:** `test_run_end_to_end_with_fixtures` (MockTransport HN and GHSA fixtures, stubbed `ask_json`) → `topic_scores` has rows, and running the same `as_of` again leaves `raw_items` and `topics` counts unchanged (Review Focus 2, collector side).
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 
-### Task 2: Labelled replay and metrics
+### Task 12: Labelled replay and metrics
 
 **Files:**
 - Create: `backtest/topics.yaml`, `src/radar/scout/backtest.py`, `tests/scout/test_backtest.py`
@@ -352,7 +352,7 @@ Branch `SKILLS-133098-backtest`. Spec §7.
 
 Branch `SKILLS-133090-catalog`. Spec §6.6.
 
-### Task 1: Coverage from Curator or the CSV snapshot
+### Task 13: Coverage from Curator or the CSV snapshot
 
 **Files:**
 - Create: `src/radar/scout/catalog.py`, `tests/scout/test_catalog.py`, `tests/fixtures/catalog/curator_page.json`, `tests/fixtures/catalog/catalog_sample.csv` (10 invented rows, no real enrollments)
@@ -379,7 +379,7 @@ Branch `SKILLS-133090-catalog`. Spec §6.6.
 
 Branch `SKILLS-133086-security-alerts`. Spec §6.7.
 
-### Task 1: Advisory selection and alert text
+### Task 14: Advisory selection and alert text
 
 **Files:**
 - Create: `src/radar/scout/security.py`, `tests/scout/test_security.py`
@@ -401,7 +401,7 @@ Branch `SKILLS-133086-security-alerts`. Spec §6.7.
 
 Branch `SKILLS-133091-briefs`. Spec §6.8.
 
-### Task 1: Briefs
+### Task 15: Briefs
 
 **Files:**
 - Create: `prompts/brief_v1.md`, `prompts/deep_dive_v1.md`, `src/radar/scout/brief.py`, `tests/scout/test_brief.py`
@@ -425,7 +425,7 @@ Branch `SKILLS-133091-briefs`. Spec §6.8.
 
 Branch `SKILLS-133092-slack`. Spec §6.9, §6.10.
 
-### Task 1: Shared Slack helpers
+### Task 16: Shared Slack helpers
 
 **Files:**
 - Create: `src/radar/common/slack.py`, `tests/scout/test_slack_common.py`
@@ -435,7 +435,7 @@ Branch `SKILLS-133092-slack`. Spec §6.9, §6.10.
 - [ ] **Step 1:** Log the shared change in `coordination/goshanraj.md` and push to `main`.
 - [ ] **Step 2:** `uv add slack-sdk slack-bolt`. **Step 3:** Failing test `test_post_passes_thread_ts` with a fake client → **Step 4:** implement → PASS.
 
-### Task 2: Digest selection and messages
+### Task 17: Digest selection and messages
 
 **Files:**
 - Create: `src/radar/scout/digest.py`, `tests/scout/test_digest.py`
@@ -453,7 +453,7 @@ Branch `SKILLS-133092-slack`. Spec §6.9, §6.10.
   - `test_empty_posts_nothing`
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 
-### Task 3: Button handling (Bolt, Socket Mode)
+### Task 18: Button handling (Bolt, Socket Mode)
 
 **Files:**
 - Create: `src/radar/scout/slack_app.py`, `tests/scout/test_decisions.py`
@@ -476,7 +476,7 @@ Branch `SKILLS-133092-slack`. Spec §6.9, §6.10.
 
 Branch `SKILLS-133086-queues`. Spec §6.1, §6.2.
 
-### Task 1: Queues and workers
+### Task 19: Queues and workers
 
 **Files:**
 - Create: `src/radar/scout/queues.py`, `src/radar/scout/worker.py`, `tests/scout/test_queues.py`
@@ -496,7 +496,7 @@ Branch `SKILLS-133086-queues`. Spec §6.1, §6.2.
   - `test_last_collect_enqueues_cluster_once` (stubbed stage functions)
 - [ ] **Step 3–4:** implement → PASS.
 
-### Task 2: Image and compose
+### Task 20: Image and compose
 
 **Files:**
 - Create: `Dockerfile`, `.dockerignore`
@@ -513,7 +513,7 @@ Branch `SKILLS-133086-queues`. Spec §6.1, §6.2.
 
 Branch `SKILLS-133086-github`. Spec §5.
 
-### Task 1: GitHub repos as a second source
+### Task 21: GitHub repos as a second source
 
 **Files:**
 - Create: `src/radar/scout/collect/github.py`, `tests/scout/test_github.py`, `tests/fixtures/github/*.json`
