@@ -275,6 +275,19 @@ def _adv(*names, ghsa="GHSA-aaaa-bbbb-cccc", cve="CVE-2026-9999"):
     ("lodash", "", "compromised @evil/lodash release", False),  # distinctive, still not it
     ("@org/pkg", "", "compromised @org/pkg release", True),
     ("debug", "", "hard to debug this backdoor", False),
+    # Fix round 2: only install phrases count as keyword context.
+    ("next", "", "Attackers compromised 18 npm packages. Next, they pivoted", False),
+    ("next", "", "The npm registry, next to GitHub, was hit", False),
+    ("send", "", "pip users should send reports", False),
+    ("ip", "", "run `foo` then check the ip of the host and `bar`", False),
+    ("next", "", "contact next@1password.com", False),
+    ("next", "", "npm install -D next", True),
+    ("next", "", "npm i next", True),
+    ("next", "", "npm next", True),
+    ("send", "", "pip install send", True),
+    ("next", "", "next@15.0.0-canary.1", True),
+    ("next", "", "Upgrade to next@15.2.3.", True),
+    ("next", "", "Upgrade to next 15.2.3.", True),
 ])
 def test_package_mentions_need_distinctive_names_or_package_context(name, title, text, expected):
     assert item_mentions(_adv(name), title, text) is expected

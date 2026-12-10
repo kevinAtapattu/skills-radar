@@ -115,20 +115,25 @@ def _word(term: str) -> str:
 
 # Directly followed by a version: name@1.2 or name==1.2, or name 1.2.3 after a space. The
 # space form needs exactly three parts, so "the next 2.0 release" and "IP 10.0.0.1" don't count.
-_VERSION_AFTER = r"(?:(?:@|==)v?\d+(?:\.\d+)*|\s+v?\d+\.\d+\.\d+(?![.\d]))"
-# Up to two other tokens between the keyword and the name: "npm install -D next".
-_KEYWORD_BEFORE = r"\b(?:npm|pip|pypi|packages?)\b(?:\s+\S+){0,2}?\s+[\"'`(]?"
+# The version must not run on into letters or more digits ("next@1password.com"); a
+# pre-release suffix ("-canary.1") or a sentence-ending period is fine.
+_END = r"(?!\.?[A-Za-z\d])"
+_VERSION_AFTER = rf"(?:(?:@|==)v?\d+(?:\.\d+)*{_END}|\s+v?\d+\.\d+\.\d+{_END})"
+# An install phrase: the keyword, then at most two install words, flags or articles, then the
+# name ("npm install -D next", "pip install send", "the package called next", "npm next").
+_FILLER = r"(?:install|i|add|update|upgrade|-{1,2}[\w-]+|the|a|an|called|named)"
+_KEYWORD_BEFORE = rf"\b(?:npm|pip|pypi|packages?)\b(?:\s+{_FILLER}){{0,2}}\s+[\"'`(]?"
+_BACKTICKS = re.compile(r"`([^`\n]*)`")
 
 
 def _in_package_context(word: str, raw: str, text: str) -> bool:
-    """The name in `word` is written the way packages are: with a version, after an
-    npm/pip/pypi/package keyword (plain `text`), or in backticks or <code> (`raw` HTML)."""
-    return any(re.search(p, s, re.I) for p, s in (
-        (word + _VERSION_AFTER, text),
-        (_KEYWORD_BEFORE + word, text),
-        (rf"`[^`\n]*{word}[^`\n]*`", raw),
-        (rf"<code>[^<]*{word}[^<]*</code>", raw),
-    ))
+    """The name in `word` is written the way packages are: with a version or in an install
+    phrase (plain `text`), or inside a backtick span or <code> (`raw` HTML)."""
+    return bool(
+        re.search(word + _VERSION_AFTER, text, re.I)
+        or re.search(_KEYWORD_BEFORE + word, text, re.I)
+        or any(re.search(word, m.group(1), re.I) for m in _BACKTICKS.finditer(raw))
+        or re.search(rf"<code>[^<]*{word}[^<]*</code>", raw, re.I))
 
 
 def item_mentions(adv: dict, title: str | None, text: str | None,
@@ -285,4 +290,3 @@ def alert_text(adv: dict) -> str:
     if adv.get("summary"):
         lines.append(_esc(adv["summary"]))
     return "\n".join(lines)
-
