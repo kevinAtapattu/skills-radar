@@ -1,0 +1,223 @@
+{
+  "exhaustive": {
+    "nbHits": true,
+    "typo": true
+  },
+  "exhaustiveNbHits": true,
+  "exhaustiveTypo": true,
+  "hits": [
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "JelteF"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "The Eternal Return of Abstraction: Why Programming Was Never About Code"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://generativeai.pub/the-eternal-return-of-abstraction-why-programming-was-never-about-code-18412033b517?1"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_JelteF",
+        "story_46212358"
+      ],
+      "author": "JelteF",
+      "children": [
+        46222302,
+        46216793,
+        46220927
+      ],
+      "created_at": "2025-12-09T23:57:19Z",
+      "created_at_i": 1765324639,
+      "num_comments": 3,
+      "objectID": "46212358",
+      "points": 15,
+      "story_id": 46212358,
+      "title": "The Eternal Return of Abstraction: Why Programming Was Never About Code",
+      "updated_at": "2026-03-05T23:07:54Z",
+      "url": "https://generativeai.pub/the-eternal-return-of-abstraction-why-programming-was-never-about-code-18412033b517?1"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "illdynamics"
+        },
+        "story_text": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "I\u2019ve been working on an open-source project called QonQrete and would like feedback from HN.<p>What it is<p>QonQrete is a local-first, agent-based orchestration system for code generation. It coordinates multiple LLM \u201cagents\u201d to plan, write, and review code, while keeping execution inside a sandbox on your own infrastructure. Think of it as a construction yard for AI-assisted development that you run yourself.<p>Why I built it<p>Most multi-agent demos I saw had two issues:<p>\u2013 Security: generated code often runs in the same environment that\u2019s orchestrating it.<p>\u2013 Observability/control: long agent chains become opaque, and it\u2019s hard to insert human checkpoints cleanly.<p>I wanted a setup where:<p>\u2013 Agent-produced code runs in isolated containers.<p>\u2013 The orchestration layer never directly executes that code on the host.<p>\u2013 You can choose between fully automatic cycles and human-in-the-loop approval.<p>Architecture<p>Current pipeline:<p>\u2013 InstruQtor: takes a high-level task and breaks it into an execution plan.<p>\u2013 ConstruQtor: follows the plan and generates code/artifacts.<p>\u2013 InspeQtor: reviews outputs, flags issues, and can request another iteration.<p>Under the hood, each agent is just an LLM API call with a different role. Execution happens in containerized \u201cmicrosandboxes\u201d (Docker today). The host only sees artifacts that passed through the review step.<p>Security model (current state)<p>The prototype:<p>\u2013 Runs generated code in throwaway containers with specific volume mounts.<p>\u2013 Keeps orchestration separate from the execution sandbox.<p>\u2013 Treats all agent-generated code as untrusted.<p>It\u2019s not a formal sandbox or a security product; it\u2019s a pragmatic attempt to avoid \u201clet the LLM directly edit your repo and run scripts on your laptop\u201d. I\u2019d be very interested in feedback from people with stronger threat models or prior art here.<p>Execution modes<p>Two modes:<p>\u2013 Autonomous: agents can run through multiple cycles without input until a stopping condition.<p>\u2013 User-gated: the system pauses at checkpoints (after plan, first implementation, etc.) and waits for you to approve, adjust instructions, or stop.<p>LLM providers<p>The orchestration layer is provider-agnostic. You can configure different providers per agent (e.g. smaller model for planning, stronger model for implementation, reasoning-focused model for review). It currently supports OpenAI, Gemini, Claude, and DeepSeek via API keys.<p>Local-first<p>QonQrete doesn\u2019t host anything. You run it on your own machine or server:<p>\u2013 No external service or managed backend.<p>\u2013 Your API keys stay local.<p>\u2013 Artifacts live in your filesystem/Git.<p>The repo includes a basic CLI and example flows.<p>Status<p>Early-stage:<p>\u2013 Core three-agent pipeline works.<p>\u2013 Microsandbox execution is functional but evolving.<p>\u2013 A TUI for inspecting cycles is in progress.<p>I\u2019m not claiming this is the right way to do multi-agent systems; it\u2019s an experiment in making them more observable and less risky to run.<p>What I\u2019d like feedback on<p>\u2013 Does the orchestration vs execution separation make sense?<p>\u2013 Are the agent roles (plan \u2192 build \u2192 review) structured in a sane way?<p>\u2013 Thoughts on the sandboxing approach and likely failure modes?<p>\u2013 Does this add enough value over simpler \u201csingle-agent with tools\u201d setups?<p>Repo<p>Code, setup instructions, and examples:<p><a href=\"https://github.com/illdynamics/qonqrete\" rel=\"nofollow\">https://github.com/illdynamics/qonqrete</a>"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Show HN: QonQrete \u2013 Local-first multi-agent system for sandboxed code generation"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://github.com/illdynamics/qonqrete"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_illdynamics",
+        "story_46212354",
+        "show_hn"
+      ],
+      "author": "illdynamics",
+      "children": [
+        46212426,
+        46224005,
+        46267767
+      ],
+      "created_at": "2025-12-09T23:56:45Z",
+      "created_at_i": 1765324605,
+      "num_comments": 2,
+      "objectID": "46212354",
+      "points": 1,
+      "story_id": 46212354,
+      "story_text": "I\u2019ve been working on an open-source project called QonQrete and would like feedback from HN.<p>What it is<p>QonQrete is a local-first, agent-based orchestration system for code generation. It coordinates multiple LLM \u201cagents\u201d to plan, write, and review code, while keeping execution inside a sandbox on your own infrastructure. Think of it as a construction yard for AI-assisted development that you run yourself.<p>Why I built it<p>Most multi-agent demos I saw had two issues:<p>\u2013 Security: generated code often runs in the same environment that\u2019s orchestrating it.<p>\u2013 Observability&#x2F;control: long agent chains become opaque, and it\u2019s hard to insert human checkpoints cleanly.<p>I wanted a setup where:<p>\u2013 Agent-produced code runs in isolated containers.<p>\u2013 The orchestration layer never directly executes that code on the host.<p>\u2013 You can choose between fully automatic cycles and human-in-the-loop approval.<p>Architecture<p>Current pipeline:<p>\u2013 InstruQtor: takes a high-level task and breaks it into an execution plan.<p>\u2013 ConstruQtor: follows the plan and generates code&#x2F;artifacts.<p>\u2013 InspeQtor: reviews outputs, flags issues, and can request another iteration.<p>Under the hood, each agent is just an LLM API call with a different role. Execution happens in containerized \u201cmicrosandboxes\u201d (Docker today). The host only sees artifacts that passed through the review step.<p>Security model (current state)<p>The prototype:<p>\u2013 Runs generated code in throwaway containers with specific volume mounts.<p>\u2013 Keeps orchestration separate from the execution sandbox.<p>\u2013 Treats all agent-generated code as untrusted.<p>It\u2019s not a formal sandbox or a security product; it\u2019s a pragmatic attempt to avoid \u201clet the LLM directly edit your repo and run scripts on your laptop\u201d. I\u2019d be very interested in feedback from people with stronger threat models or prior art here.<p>Execution modes<p>Two modes:<p>\u2013 Autonomous: agents can run through multiple cycles without input until a stopping condition.<p>\u2013 User-gated: the system pauses at checkpoints (after plan, first implementation, etc.) and waits for you to approve, adjust instructions, or stop.<p>LLM providers<p>The orchestration layer is provider-agnostic. You can configure different providers per agent (e.g. smaller model for planning, stronger model for implementation, reasoning-focused model for review). It currently supports OpenAI, Gemini, Claude, and DeepSeek via API keys.<p>Local-first<p>QonQrete doesn\u2019t host anything. You run it on your own machine or server:<p>\u2013 No external service or managed backend.<p>\u2013 Your API keys stay local.<p>\u2013 Artifacts live in your filesystem&#x2F;Git.<p>The repo includes a basic CLI and example flows.<p>Status<p>Early-stage:<p>\u2013 Core three-agent pipeline works.<p>\u2013 Microsandbox execution is functional but evolving.<p>\u2013 A TUI for inspecting cycles is in progress.<p>I\u2019m not claiming this is the right way to do multi-agent systems; it\u2019s an experiment in making them more observable and less risky to run.<p>What I\u2019d like feedback on<p>\u2013 Does the orchestration vs execution separation make sense?<p>\u2013 Are the agent roles (plan \u2192 build \u2192 review) structured in a sane way?<p>\u2013 Thoughts on the sandboxing approach and likely failure modes?<p>\u2013 Does this add enough value over simpler \u201csingle-agent with tools\u201d setups?<p>Repo<p>Code, setup instructions, and examples:<p><a href=\"https:&#x2F;&#x2F;github.com&#x2F;illdynamics&#x2F;qonqrete\" rel=\"nofollow\">https:&#x2F;&#x2F;github.com&#x2F;illdynamics&#x2F;qonqrete</a>",
+      "title": "Show HN: QonQrete \u2013 Local-first multi-agent system for sandboxed code generation",
+      "updated_at": "2026-03-05T23:07:54Z",
+      "url": "https://github.com/illdynamics/qonqrete"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "petethomas"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "From the cold war to the gig economy: the changing face of Russian spycraft"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://www.economist.com/insider/inside-defence/from-the-cold-war-to-the-gig-economy-the-evolution-of-russian-sabotage"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_petethomas",
+        "story_46212330"
+      ],
+      "author": "petethomas",
+      "created_at": "2025-12-09T23:54:28Z",
+      "created_at_i": 1765324468,
+      "num_comments": 0,
+      "objectID": "46212330",
+      "points": 4,
+      "story_id": 46212330,
+      "title": "From the cold war to the gig economy: the changing face of Russian spycraft",
+      "updated_at": "2026-03-05T23:07:54Z",
+      "url": "https://www.economist.com/insider/inside-defence/from-the-cold-war-to-the-gig-economy-the-evolution-of-russian-sabotage"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "iamnothere"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "US International Trade Administration Shaped EU Censorship Against US Companies"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://foundationforfreedomonline.com/us-international-trade-administration-shaped-eu-censorship-law/"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_iamnothere",
+        "story_46212325"
+      ],
+      "author": "iamnothere",
+      "children": [
+        46212645,
+        46212536,
+        46212756
+      ],
+      "created_at": "2025-12-09T23:53:20Z",
+      "created_at_i": 1765324400,
+      "num_comments": 6,
+      "objectID": "46212325",
+      "points": 12,
+      "story_id": 46212325,
+      "title": "US International Trade Administration Shaped EU Censorship Against US Companies",
+      "updated_at": "2026-03-05T23:07:54Z",
+      "url": "https://foundationforfreedomonline.com/us-international-trade-administration-shaped-eu-censorship-law/"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "petethomas"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Can Jollibee Beat American Fast Food at Its Own Game?"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://www.theatlantic.com/magazine/2026/01/jollibee-fried-chicken-american-fast-food/684949/"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_petethomas",
+        "story_46212321"
+      ],
+      "author": "petethomas",
+      "children": [
+        46212514
+      ],
+      "created_at": "2025-12-09T23:52:02Z",
+      "created_at_i": 1765324322,
+      "num_comments": 1,
+      "objectID": "46212321",
+      "points": 4,
+      "story_id": 46212321,
+      "title": "Can Jollibee Beat American Fast Food at Its Own Game?",
+      "updated_at": "2026-03-05T23:07:54Z",
+      "url": "https://www.theatlantic.com/magazine/2026/01/jollibee-fried-chicken-american-fast-food/684949/"
+    }
+  ],
+  "hitsPerPage": 5,
+  "nbHits": 2400,
+  "nbPages": 200,
+  "page": 0,
+  "params": "tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1765324800&hitsPerPage=5&advancedSyntax=true&analyticsTags=backend",
+  "processingTimeMS": 1,
+  "processingTimingsMS": {
+    "_request": {
+      "queue": 19,
+      "roundTrip": 14
+    },
+    "fetch": {
+      "total": 1
+    },
+    "total": 1
+  },
+  "query": "",
+  "serverTimeMS": 21
+}
