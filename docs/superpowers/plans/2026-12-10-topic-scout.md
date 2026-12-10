@@ -62,10 +62,10 @@ Branch `SKILLS-133086-scout-db` from `SKILLS-133086-scout-design`. Spec §6.3, �
   - `radar.common.db.migrate(con, folder: Path = Path("migrations/scout")) -> list[str]`. Applies `*.sql` in name order and records each in `schema_migrations(name text primary key, applied_at timestamptz)`. Returns the names it applied.
   - `radar.common.config.load_config(name: str) -> dict` reads `config/<name>.yaml`.
   - `radar.common.config.require_env(*names: str) -> dict[str, str]` raises `SystemExit` naming every missing variable.
-  - pytest fixture `db` (in `tests/conftest.py`): a connection to `TEST_DATABASE_URL` (default `postgresql://radar:radar@localhost:5433/radar`) in a fresh schema `t_<uuid8>`, migrated, dropped after the test. It skips the test if Postgres is unreachable.
+  - pytest fixture `db` (in `tests/conftest.py`): a connection to `TEST_DATABASE_URL` (default `postgresql://radar:radar@localhost:5440/radar`) in a fresh schema `t_<uuid8>`, migrated, dropped after the test. It skips the test if Postgres is unreachable.
 
 - [ ] **Step 1:** Log in `coordination/goshanraj.md` → *Shared-contract changes*: "2026-12-1x: adding `common/db.py` (Postgres via `DATABASE_URL`, scout only; reach stays on SQLite until Kevin moves it) and `common/config.py`." Commit `coord: …` to `main` and push. Return to the branch.
-- [ ] **Step 2:** `compose.yaml` with service `postgres` (`postgres:16`, user, password and db `radar`, port `5433:5432`). Run `docker compose up -d postgres`.
+- [ ] **Step 2:** `compose.yaml` with service `postgres` (`postgres:16`, user, password and db `radar`, port `5440:5432` (5433 and 5434 are used by author-workbench and curator)). Run `docker compose up -d postgres`.
 - [ ] **Step 3:** `uv add "psycopg[binary]" httpx pyyaml rapidfuzz`. Add `DATABASE_URL`, `TEST_DATABASE_URL`, `AUTHOR_SALT` to `.env.example`.
 - [ ] **Step 4: Write failing tests** in `tests/scout/test_db.py`:
 
