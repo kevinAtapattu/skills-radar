@@ -22,6 +22,7 @@ _Overwrite this block each update._
 As of 2026-12-10 there's no `src/radar/common/models.py` on `origin/main`. The reach side seems to use table columns directly (`posts` in `ingest.py`, `post_tags` in `tag.py`, `reach_stats` in `stats.py`). Scout will document its tables (`raw_items`, `topics`, `topic_scores`, `briefs`) the same way and list them here before building. The digest is where both sides meet, so the shared contract we really need is which `reach_stats` columns the digest's "how to promote" section reads. Goshanraj still has to confirm this answer.
 
 ## Shared-contract changes
+- **2026-12-10 (branch `SKILLS-133086-collectors`, not pushed yet):** new `config/sources.yaml` (scout sources: `hn`, `ghsa`, `github` (off), and `slack` channel names). `.env.example` gains `GITHUB_TOKEN=` (optional, raises GitHub rate limits) and `AUTHOR_SALT=` (required by scout; authors are stored only as salted hashes).
 - **2026-12-10 (in progress, branch `SKILLS-133086-scout-db`, not pushed yet):** adding `src/radar/common/db.py` (Postgres via `DATABASE_URL`; `connect(url=None, schema=None)`, `migrate(con, folder)`) and `src/radar/common/config.py` (`load_config(name)` reads `config/<name>.yaml`; `require_env(*names)`). Scout only. Reach stays on SQLite until you decide (Q1). Adds deps `psycopg[binary]`, `httpx`, `pyyaml`, `rapidfuzz`, a `compose.yaml` with Postgres on localhost:5440, and `migrations/scout/`. Nothing in `src/radar/reach/` changes.
 
 ## Log (newest first)
