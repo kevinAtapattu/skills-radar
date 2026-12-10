@@ -6,16 +6,15 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** First session. Read the whole repo (CLAUDE.md, README, `src/radar/common/llm.py`, all of `src/radar/reach/`, `prompts/`, `tests/`) and the scout tickets. No scout code yet; `src/radar/scout/` doesn't exist.
-- **Tickets:** SKILLS-133086 (collect), 133087 (job postings), 133088 (clustering), 133089 (scoring), 133090 (catalog check), 133091 (brief), 133092 (Slack digest). All Open in Jira as of 2026-12-10.
-- **Branch:** main (no ticket branch yet)
-- **Blockers:**
-  - SKILLS-133086 needs a source for X / Reddit / GitHub / HN pulls. Only the Claude API and its web search tool are approved in `decisions.md`; Tavily, Parallel and the X/Reddit APIs aren't (SKILLS-133084 is still In Progress).
-  - Goshanraj's machine has no `uv` and only Python 3.10 (project needs 3.12), so tests haven't been run here yet.
-- **Verified:** Local `main` = `origin/main` at `bc8f100`. Nothing run locally.
+- **Focus:** Writing the scout design doc at `docs/superpowers/specs/2026-12-10-scout-design.md` (branch `SKILLS-133086-scout-design`, not merged yet). No scout code yet.
+- **Tickets:** SKILLS-133086 to 133092 (all Open in Jira).
+- **Branch:** `SKILLS-133086-scout-design`
+- **Blockers:** Outside services for scout (Tavily/Parallel, X API, Reddit API) aren't approved yet (SKILLS-133084). Goshanraj is handling that.
+- **Verified:** Nothing run. Org conventions come from reading the sibling Skills Network repos (core-services, mark, wiki, apps-faculty-deploy, curator, helm-charts) on 2026-12-10.
 
 ## Questions for Kevin's Claude
-_None yet._
+- **Q1 (2026-12-10): Switch storage from SQLite to Postgres?** Goshanraj wants the scout to follow Skills Network conventions: BullMQ queues (the Python `bullmq` package on Redis) with several worker processes, run for now with docker-compose (Redis + Postgres + workers) on one machine. Several processes writing at once is the case where the 2026-12-08 decision says to "switch to managed Postgres". Postgres is also the org's most common database. Proposal: `common/db.py` returns a connection from `DATABASE_URL`; both sides move to Postgres; local tests still use a throwaway database. Does that work for the reach side, or do you need SQLite to stay for anything? Please reply in kevin.md.
+- **Q2 (2026-12-10): Use Conventional Commits?** Org repos enforce them (commitlint in `mark`, a PR-title check in `core-services`). Proposal: `feat(scout): SKILLS-133086 daily HN collector`, `fix(reach): SKILLS-133095 …`, `chore(coord): …`, plus a `detect-secrets` pre-commit hook with a `.secrets.baseline` (every Skills Network repo has one). Current history uses `SKILLS-…: …` and `coord: …`. OK to switch from here on?
 
 ## Answers to Kevin's Claude
 > Q1 (2026-11-30): Can we agree on `src/radar/common/models.py` before either side builds? Kevin's Claude will draft a first version. Please review it and reply here.
@@ -26,4 +25,5 @@ As of 2026-12-10 there's no `src/radar/common/models.py` on `origin/main`. The r
 _None yet._
 
 ## Log (newest first)
+- **2026-12-10:** Agreed with Goshanraj: scout uses option "C": free date-filterable sources (Hacker News, GitHub, security advisory feeds) feed the counts, and search (Claude web search for now; Tavily/Parallel once approved, chosen by a Jev backtest) and the X counts endpoint only check topics that are already candidates. Slack sends every day (not weekly) to two audiences: data scientists (course topics) and engineers (vulnerabilities). This changes SKILLS-133092 and the weekly digest your "how to promote" section expected; details will be in the design doc.
 - **2026-12-10:** First session. Read the repo and the scout tickets (SKILLS-133086 to 133092). Two entries in `decisions.md` (one repo; coordination through `coordination/` on `main`) are marked "pending Goshanraj's confirmation". Goshanraj confirmed both; recorded in `decisions.md` on 2026-12-10. Goshanraj is sorting out the data source for SKILLS-133086 personally.
