@@ -4,7 +4,7 @@
     radar-scout run [--as-of YYYY-MM-DD]
     radar-scout backfill --as-of YYYY-MM-DD [--days N]
     radar-scout backtest --from YYYY-MM-DD --to YYYY-MM-DD [--schema S] [--llm]
-    radar-scout backtest --all [--llm]
+    radar-scout backtest --all [--windows NAME[,NAME]] [--llm]
 
 Needs DATABASE_URL (and AUTHOR_SALT to collect). Dates are UTC days.
 """
@@ -37,6 +37,9 @@ def _parser() -> argparse.ArgumentParser:
     bt.add_argument("--to", dest="end", type=date.fromisoformat)
     bt.add_argument("--all", action="store_true",
                     help="replay every window in backtest/windows.yaml and pool the results")
+    bt.add_argument("--windows", type=lambda v: [n.strip() for n in v.split(",") if n.strip()],
+                    default=None, metavar="NAME[,NAME]",
+                    help="with --all: only these windows from backtest/windows.yaml")
     bt.add_argument("--schema", default=None,
                     help="schema to recreate; must start with bt_ (default: bt_<from>_<to>)")
     bt.add_argument("--llm", action="store_true",
@@ -49,8 +52,10 @@ def _backtest(args, parser: argparse.ArgumentParser) -> None:
     if args.all:
         if args.start or args.end or args.schema:
             parser.error("--all takes no --from, --to or --schema")
-        metrics = backtest.run_all(keyword=not args.llm)
+        metrics = backtest.run_all(keyword=not args.llm, names=args.windows)
     else:
+        if args.windows is not None:
+            parser.error("--windows needs --all")
         if not (args.start and args.end):
             parser.error("backtest needs --from and --to, or --all")
         if args.llm and (warning := backtest.llm_warning(args.end)):

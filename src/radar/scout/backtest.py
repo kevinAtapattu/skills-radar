@@ -9,9 +9,9 @@ run on a window after the model's training cutoff.
 import re
 import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -21,6 +21,7 @@ import httpx
 import yaml
 from psycopg import sql
 
+from radar.common.config import load_config
 from radar.common.db import connect, migrate
 from radar.scout import pipeline
 from radar.scout.cluster import candidates
@@ -35,6 +36,9 @@ REPORT_DIR = REPO / "backtest"
 BACKFILL_DAYS = 30
 SCHEMA_PREFIX = "bt_"  # replay drops and recreates its schema, so it only touches bt_* ones
 MODEL_CUTOFF = date(2026, 7, 1)  # the LLM knows how topics before this turned out
+# Backtests score course topics only, so replays skip advisories (and GitHub's 60/h limit).
+REPLAY_SOURCES = ("hn",)
+RECENT_DAYS = 3  # "days 0-2", as in signals and scoring
 
 WIKIMEDIA = ("https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/"
              "all-access/user/{article}/daily/{start:%Y%m%d}00/{end:%Y%m%d}00")
@@ -176,7 +180,8 @@ def replay(start: date, end: date, schema: str, topics_path: Path = TOPICS_FILE,
     """Replay `[start, end]` into a freshly created `schema`: backfill, then `run()` each day.
 
     The schema is dropped and recreated first, so topics from a later window never leak into
-    an earlier day. It must start with `bt_`. `keyword=False` clusters with the LLM.
+    an earlier day. It must start with `bt_`. Only Hacker News is collected
+    (`REPLAY_SOURCES`). `keyword=False` clusters with the LLM.
     """
     if not schema.startswith(SCHEMA_PREFIX):
         raise ValueError(f"backtest schema must start with {SCHEMA_PREFIX!r}, got {schema!r}")
@@ -199,10 +204,12 @@ def replay(start: date, end: date, schema: str, topics_path: Path = TOPICS_FILE,
                                  prior_fn=prior_fn)
         else:
             cluster_fn = pipeline.default_cluster_fn(client)
-        pipeline.backfill(con, start, days=backfill_days, client=client, cluster_fn=cluster_fn)
+        pipeline.backfill(con, start, days=backfill_days, client=client, cluster_fn=cluster_fn,
+                          sources=REPLAY_SOURCES)
         day = start
         while day <= end:
-            pipeline.run(con, day, mode="backtest", client=client, cluster_fn=cluster_fn)
+            pipeline.run(con, day, mode="backtest", client=client, cluster_fn=cluster_fn,
+                         sources=REPLAY_SOURCES)
             day += timedelta(days=1)
     finally:
         con.close()
@@ -252,6 +259,58 @@ def _unreliable_leads(rows: list[dict]) -> int:
     """How many of the leads vs mainstream in `rows` use an "article new" mainstream date."""
     return sum(1 for r in rows
                if r["lead_days"] is not None and r.get("mainstream_reason") == "article new")
+
+
+_HN_ITEMS = """
+select item_id, title, author_hash, (created_at at time zone 'UTC')::date as day
+from raw_items
+where source = 'hn' and created_at >= %(start)s and created_at < %(end)s
+"""
+
+_ACTIVITY = """
+select item_id, day, comments from item_activity
+where item_id = any(%(ids)s) and day <= %(last)s
+"""
+
+WHY_MISSED_LEGEND = (
+    "m = keyword-matched HN items created in days 0-2; e = of those, cluster candidates "
+    "(at least `min_comments` comments by that day, config/sources.yaml); a = distinct "
+    "authors among the candidates; c = comments by that day on the matched items.")
+
+
+def why_missed(con, entries: list[dict], days: list[date]) -> list[dict]:
+    """Per entry and day, `(m, e, a, c)` from the replay's own rows (see WHY_MISSED_LEGEND).
+
+    Matching uses the entry's keywords on HN titles, without the cross-entry rules of
+    `keyword_cluster`, so it shows what the raw data offered each topic. Everything is
+    bounded by each day (items created by it, comments up to it), so computing it after the
+    replay gives what each day's run saw. No network calls.
+    """
+    if not days or not entries:
+        return []
+    min_comments = load_config("sources")["hn"]["min_comments"]
+    start = datetime.combine(days[0] - timedelta(days=RECENT_DAYS - 1), time(), UTC)
+    end = datetime.combine(days[-1] + timedelta(days=1), time(), UTC)
+    items = con.execute(_HN_ITEMS, {"start": start, "end": end}).fetchall()
+    activity = defaultdict(list)
+    for a in con.execute(_ACTIVITY, {"ids": [i["item_id"] for i in items], "last": days[-1]}):
+        activity[a["item_id"]].append((a["day"], a["comments"]))
+
+    rows = []
+    for e in entries:
+        pattern = matcher(e["keywords"])
+        matched = [i for i in items if pattern.search(plain(i["title"]))]
+        cells = {}
+        for d in days:
+            recent = [i for i in matched
+                      if d - timedelta(days=RECENT_DAYS - 1) <= i["day"] <= d]
+            comments = {i["item_id"]: sum(n for day, n in activity[i["item_id"]] if day <= d)
+                        for i in recent}
+            picked = [i for i in recent if comments[i["item_id"]] >= min_comments]
+            authors = {i["author_hash"] for i in picked if i["author_hash"]}
+            cells[d] = (len(recent), len(picked), len(authors), sum(comments.values()))
+        rows.append({"name": e["name"], "label": e["label"], "cells": cells})
+    return rows
 
 
 def _status(label: str, hype: date | None, in_window: bool, hit: bool | None,
@@ -333,10 +392,12 @@ def evaluate(con, topics: list[dict], k: int = 5) -> dict:
         jev_days = [jev["hype_date"], jev["hype_date"] + timedelta(days=JEV_BAR_DAYS - 1)]
         jev_bar = any(jev_days[0] <= d <= jev_days[1] for d in jev["top_k_days"])
 
+    diagnosed = [e for e, r in zip(topics, rows) if r["hit"] is not None or e["label"] == "weak"]
     return {
         "k": k,
         "window": window,
         "days": len(days),
+        "why_missed": why_missed(con, diagnosed, days),
         "scored_per_day": {d: len(ranks.get(d, {})) for d in days},
         "positives_in_window": [r["name"] for r in scored],
         "recall_at_k": sum(r["hit"] for r in scored) / len(scored) if scored else None,
@@ -514,6 +575,14 @@ def write_report(metrics: dict, daily_top: list[dict], path: Path,
     lines += _table(cols, [[_mainstream_cell(r) if c == "mainstream_date" else r[c]
                             for c in cols] for r in m["per_topic"]])
 
+    if m.get("why_missed"):
+        wdays = list(m["why_missed"][0]["cells"])
+        lines += ["", "## Why missed (per day: m/e/a/c)", "", WHY_MISSED_LEGEND, ""]
+        lines += _table(["topic", "label", *(f"{d:%m-%d}" for d in wdays)],
+                        [[w["name"], w["label"], *("/".join(map(str, w["cells"][d]))
+                                                   for d in wdays)]
+                         for w in m["why_missed"]])
+
     days = sorted({r["as_of"] for r in daily_top})
     by_day = {d: Counter(r["stage"] for r in daily_top if r["as_of"] == d) for d in days}
     extra = sorted({s for c in by_day.values() for s in c} - set(STAGES))
@@ -608,14 +677,20 @@ def run_backtest(start: date, end: date, schema: str | None = None, keyword: boo
 
 def run_all(windows_path: Path = WINDOWS_FILE, keyword: bool = True,
             topics_path: Path = TOPICS_FILE, report_path: Path | None = None,
-            url: str | None = None) -> dict:
+            url: str | None = None, names: list[str] | None = None) -> dict:
     """Replay every window in `windows_path`, each in schema `bt_<name>`, and pool the results.
 
+    `names` limits the run to those windows (an unknown name raises before anything runs).
     Each window also gets its own report. The pooled report goes to backtest/report_all.md
     by default. Returns the pooled metrics.
     """
+    windows = load_topics(windows_path)
+    if names is not None:
+        if unknown := sorted(set(names) - {w["name"] for w in windows}):
+            raise ValueError(f"unknown windows {unknown}; see {windows_path}")
+        windows = [w for w in windows if w["name"] in names]
     results = []
-    for w in load_topics(windows_path):
+    for w in windows:
         if not keyword and (warning := llm_warning(w["end"])):
             print(warning, file=sys.stderr)
         schema = f"{SCHEMA_PREFIX}{w['name']}"

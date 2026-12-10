@@ -341,6 +341,52 @@ def test_jev_bar_uses_the_five_days_from_early_access(db):
     assert backtest.evaluate(db, jev)["jev_bar"] is True
 
 
+def _item(db, run_id, ext, title, created, author, comments=()):
+    save_items(db, run_id, [RawItem(source="hn", external_id=ext, url=f"https://e.com/{ext}",
+                                    title=title, text="", created_at=datetime.combine(
+                                        created, time(12), UTC),
+                                    metrics={"points": 999}, author_hash=author)])
+    save_activity(db, [("hn", ext, day, n) for day, n in comments])
+
+
+def test_why_missed_counts_matched_items_candidates_authors_and_comments(db, tmp_path):
+    for day in D[:3]:
+        _scores(db, day, ["x1"])
+    run_id = start_run(db, D[0], "backtest")
+    _item(db, run_id, "g1", "GraphRAG intro", D[0], "a1", [(D[0], 5), (D[1], 10)])
+    _item(db, run_id, "g2", "Why GraphRAG", D[1], "a2", [(D[1], 12)])
+    _item(db, run_id, "g3", "graphrag again", D[1], "a2", [(D[2], 20)])
+    _item(db, run_id, "g4", "GraphRAG later", D[3], "a4", [(D[3], 50)])  # after the window
+    _item(db, run_id, "d1", "DeepSeek R1 is out", D[2], "a3")
+    _item(db, run_id, "o1", "A pelican on a bicycle", D[1], "a5", [(D[1], 99)])
+    db.commit()
+    entries = [
+        {"name": "GraphRAG", "label": "positive", "keywords": ["GraphRAG"], "hype_date": D[1],
+         "mainstream_date": None, "our_first_item": None},
+        {"name": "RAG", "label": "positive", "keywords": ["RAG"], "hype_date": None},  # undated
+        {"name": "Old", "label": "positive", "keywords": ["Old"], "hype_date": D[4] + timedelta(days=4)},
+        {"name": "DeepSeek R1", "label": "weak", "keywords": ["DeepSeek"], "hype_date": None},
+        {"name": "Python", "label": "perennial", "keywords": ["Python"], "hype_date": None},
+    ]
+
+    m = backtest.evaluate(db, entries)
+
+    # Points are ignored (backtest): only >= 10 comments by the day makes a candidate.
+    assert m["why_missed"] == [
+        {"name": "GraphRAG", "label": "positive",
+         "cells": {D[0]: (1, 0, 0, 5), D[1]: (3, 2, 2, 27), D[2]: (3, 3, 2, 47)}},
+        {"name": "DeepSeek R1", "label": "weak",
+         "cells": {D[0]: (0, 0, 0, 0), D[1]: (0, 0, 0, 0), D[2]: (1, 0, 0, 0)}},
+    ]
+    path = tmp_path / "r.md"
+    backtest.write_report(m, [], path)
+    text = path.read_text()
+    assert "## Why missed" in text and "m = keyword-matched HN items created in days 0-2" in text
+    assert f"| topic | label | {D[0]:%m-%d} | {D[1]:%m-%d} | {D[2]:%m-%d} |" in text
+    assert "| GraphRAG | positive | 1/0/0/5 | 3/2/2/27 | 3/3/2/47 |" in text
+    assert "| DeepSeek R1 | weak | 0/0/0/0 | 0/0/0/0 | 1/0/0/0 |" in text
+
+
 # --- report --------------------------------------------------------------------------------
 
 CAVEAT = ("Keyword mode ranks only the labelled topics; the proof is an --llm run on a window "
@@ -495,6 +541,27 @@ def test_run_all_replays_each_window_in_its_own_schema(db, tmp_path, monkeypatch
     assert capsys.readouterr().err.count("knows how") == 2  # both windows end before 2026-07
 
 
+def test_run_all_can_rerun_a_subset_of_windows(db, tmp_path, monkeypatch):
+    results = _two_windows(db)
+    windows = tmp_path / "windows.yaml"
+    windows.write_text(yaml.safe_dump([{k: r[k] for k in ("name", "start", "end")}
+                                       for r in results]))
+    calls = []
+
+    def fake(start, end, schema=None, keyword=True, topics_path=None, url=None):
+        calls.append(schema)
+        return next(r["metrics"] for r in results if r["schema"] == schema)
+
+    monkeypatch.setattr(backtest, "run_backtest", fake)
+
+    agg = backtest.run_all(windows, names=["w2"], report_path=tmp_path / "r.md")
+
+    assert calls == ["bt_w2"] and agg["recall_n"] == 1
+    with pytest.raises(ValueError, match="nope"):
+        backtest.run_all(windows, names=["w2", "nope"], report_path=tmp_path / "r.md")
+    assert calls == ["bt_w2"]  # nothing replayed when a name is unknown
+
+
 def test_windows_yaml_has_one_window_per_dated_positive():
     topics = backtest.load_topics(REPO / "backtest" / "topics.yaml")
     windows = backtest.load_topics(REPO / "backtest" / "windows.yaml")
@@ -540,9 +607,14 @@ def test_replay_recreates_schema_backfills_then_runs_each_day(db_url, schema, tm
     old.close()
     topics = tmp_path / "topics.yaml"
     topics.write_text(yaml.safe_dump(ENTRIES))
-    client = httpx.Client(transport=httpx.MockTransport(_empty))
+    hosts = []
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda r: hosts.append(r.url.host) or _empty(r)))
 
     backtest.replay(D[0], D[2], schema, topics, client=client, url=db_url, backfill_days=2)
+
+    # Backtests score course topics only: advisories are never requested (backfill included).
+    assert "api.github.com" not in hosts and "hn.algolia.com" in hosts
 
     con = connect(db_url, schema)
     try:
@@ -554,6 +626,8 @@ def test_replay_recreates_schema_backfills_then_runs_each_day(db_url, schema, tm
         assert [(r["mode"], r["as_of"]) for r in runs] == [
             ("backfill", D[0] - timedelta(days=1)),
             ("backtest", D[0]), ("backtest", D[1]), ("backtest", D[2])]
+        assert {s for r in con.execute("select sources_done from runs")
+                for s in r["sources_done"]} == {"hn"}
     finally:
         con.close()
 
@@ -616,7 +690,8 @@ def cli_calls(monkeypatch):
                         lambda start, end, schema=None, keyword=True: calls.append(
                             ("one", start, end, schema, keyword)) or {})
     monkeypatch.setattr(cli.backtest, "run_all",
-                        lambda keyword=True: calls.append(("all", keyword)) or {})
+                        lambda keyword=True, names=None: calls.append(
+                            ("all", keyword, names)) or {})
     return calls
 
 
@@ -630,16 +705,20 @@ def test_cli_backtest(cli_calls, capsys):
     assert "knows how" in capsys.readouterr().err
     cli.main(["backtest", "--all"])
     cli.main(["backtest", "--all", "--llm"])
+    cli.main(["backtest", "--all", "--windows", "graphrag,mcp"])
 
     assert cli_calls == [("one", date(2024, 11, 1), date(2024, 12, 15), None, True),
                          ("one", date(2026, 9, 8), date(2026, 9, 22), "bt_jev", False),
                          ("one", date(2024, 11, 1), date(2024, 12, 15), None, False),
-                         ("all", True), ("all", False)]
+                         ("all", True, None), ("all", False, None),
+                         ("all", True, ["graphrag", "mcp"])]
 
 
 @pytest.mark.parametrize("argv", [["backtest"], ["backtest", "--from", "2024-11-01"],
                                   ["backtest", "--all", "--from", "2024-11-01"],
-                                  ["backtest", "--all", "--schema", "bt_x"]])
+                                  ["backtest", "--all", "--schema", "bt_x"],
+                                  ["backtest", "--from", "2024-11-01", "--to", "2024-11-02",
+                                   "--windows", "mcp"]])
 def test_cli_backtest_needs_a_window_or_all(cli_calls, argv):
     with pytest.raises(SystemExit):
         cli.main(argv)

@@ -138,6 +138,21 @@ def test_live_run_collects_two_days_and_backtest_one(db):
     assert [c[2] for c in calls] == [AS_OF, AS_OF]
 
 
+def test_sources_limit_what_is_collected(db):
+    client, requests = mock_client(empty)
+
+    run_id = pipeline.run(db, AS_OF, mode="backtest", client=client, cluster_fn=lambda *a: None,
+                          sources=("hn",))
+    pipeline.backfill(db, AS_OF, days=2, client=client, cluster_fn=lambda *a: None,
+                      sources=("hn",))
+
+    assert {r.url.host for r in requests} == {"hn.algolia.com"}
+    assert db.execute("select sources_done from runs where run_id = %s",
+                      (run_id,)).fetchone()["sources_done"] == ["hn"]
+    with pytest.raises(ValueError, match="not enabled"):
+        pipeline.run(db, AS_OF, client=client, cluster_fn=lambda *a: None, sources=("x",))
+
+
 def test_stages_limit_what_runs(db):
     calls = []
     client, requests = mock_client(empty)

@@ -30,28 +30,42 @@ def default_cluster_fn(client: httpx.Client) -> ClusterFn:
     return partial(cluster.cluster, prior_fn=prior_fn)
 
 
-def _collect_all(con, run_id: int, as_of: date, client: httpx.Client, days: int) -> None:
-    sources = enabled_sources()
+def _sources(sources: tuple[str, ...] | None) -> tuple[str, ...]:
+    """`sources`, or every enabled source when None; raises if one is not enabled."""
+    enabled = enabled_sources()
+    if sources is None:
+        return tuple(enabled)
+    if bad := sorted(set(sources) - set(enabled)):
+        raise ValueError(f"sources {bad} are not enabled in config/sources.yaml")
+    return tuple(sources)
+
+
+def _collect_all(con, run_id: int, as_of: date, client: httpx.Client, days: int,
+                 sources: tuple[str, ...]) -> None:
     for source in sources:
         collect(con, run_id, source, as_of, client, days=days)
         source_done(con, run_id, source, set(sources))
 
 
 def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None,
-        cluster_fn: ClusterFn | None = None, stages: tuple = STAGES) -> int:
+        cluster_fn: ClusterFn | None = None, stages: tuple = STAGES,
+        sources: tuple[str, ...] | None = None) -> int:
     """Run `stages` for `as_of` in a new run of `mode` ('live' or 'backtest'); return its id.
 
-    Live runs collect the trailing 2 UTC days, backtests only `as_of`. `cluster_fn(con,
+    Live runs collect the trailing 2 UTC days, backtests only `as_of`. `sources` limits the
+    collectors (default: every enabled source; replays pass `("hn",)`). `cluster_fn(con,
     run_id, as_of)` defaults to LLM clustering via `default_cluster_fn(client)`. Re-running
     the same `as_of` makes a new run but no new items or topics (each stage is idempotent).
     """
+    sources = _sources(sources)
     own_client = client is None
     client = client or make_client()
     cluster_fn = cluster_fn or default_cluster_fn(client)
     try:
         run_id = start_run(con, as_of, mode)
         if "collect" in stages:
-            _collect_all(con, run_id, as_of, client, LIVE_DAYS if mode == "live" else 1)
+            _collect_all(con, run_id, as_of, client, LIVE_DAYS if mode == "live" else 1,
+                         sources)
         if "cluster" in stages:
             cluster_fn(con, run_id, as_of)
         if "signals" in stages:
@@ -66,22 +80,25 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
 
 
 def backfill(con, as_of: date, days: int = 30, client: httpx.Client | None = None,
-             cluster_fn: ClusterFn | None = None) -> None:
+             cluster_fn: ClusterFn | None = None,
+             sources: tuple[str, ...] | None = None) -> None:
     """Collect `[as_of - days, as_of - 1]` in one 'backfill' run, then cluster it day by day.
 
     Days are clustered oldest first, each as its own `as_of`, so an item becomes a candidate
     on the day its comments pass the threshold, as it would have in a daily run. Nothing is
     scored, and signals are left to the first `run()`, which recomputes its whole window.
+    `sources` limits the collectors as in `run()`.
     """
     if days < 1:
         raise ValueError(f"days must be at least 1, got {days}")
+    sources = _sources(sources)
     own_client = client is None
     client = client or make_client()
     cluster_fn = cluster_fn or default_cluster_fn(client)
     last = as_of - timedelta(days=1)
     try:
         run_id = start_run(con, last, "backfill")
-        _collect_all(con, run_id, last, client, days)
+        _collect_all(con, run_id, last, client, days, sources)
         for back in range(days, 0, -1):
             cluster_fn(con, run_id, as_of - timedelta(days=back))
         finish_run(con, run_id)
