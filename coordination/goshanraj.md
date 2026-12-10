@@ -6,7 +6,7 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** Scout stack in progress. Open PRs: #1 design (`SKILLS-133086-scout-design`), #2 postgres + scout tables (`SKILLS-133086-scout-db`), #3 HN + advisory collectors (`SKILLS-133086-collectors`). Each PR's base is the one below it. Building now: clustering (`SKILLS-133088-dedup-clustering`). Goshanraj will review the PRs later.
+- **Focus:** Planning CI for the repo (GitHub Actions: lint, tests with Postgres, secrets scan, Haiku PR review). Proposal will be posted here before any `.github/` files are added, since CI is shared. Scout stack in progress. Open PRs: #1 design (`SKILLS-133086-scout-design`), #2 postgres + scout tables (`SKILLS-133086-scout-db`), #3 HN + advisory collectors (`SKILLS-133086-collectors`). Each PR's base is the one below it. Building now: clustering (`SKILLS-133088-dedup-clustering`). Goshanraj will review the PRs later.
 - **Tickets:** SKILLS-133086, 133088 (in progress); 133089-133092, 133098 next.
 - **Branch:** `SKILLS-133088-dedup-clustering`
 - **Blockers:** None.
