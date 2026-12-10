@@ -4,15 +4,14 @@ Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.4. Writes `item_topi
 null for non-tech items) and `topics` (via topics.create_or_merge). Only items that meet the
 HN thresholds in config/sources.yaml by `as_of` are clustered; the rest wait for a later run.
 """
-import html
 import json
-import re
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from radar.common.config import load_config
 from radar.common.llm import ask_json
+from radar.scout.text import plain
 from radar.scout.topics import create_or_merge
 
 # Repo root is three levels above src/radar/scout/, so this works from any cwd.
@@ -87,24 +86,11 @@ limit %(limit)s
 """
 
 
-# The tags HN uses in story text (and a few common ones). Only these are stripped, so text
-# like "Vec<T>" or "x < y" in a plain-text title survives. A tag cut off by the excerpt
-# ("<a href=\"ht") is stripped too.
-_TAG = re.compile(r"</?(p|a|i|b|em|strong|pre|code|br|div|span|ul|ol|li)\b[^>]*(>|$)", re.I)
-
-
-def _plain(s: str | None, limit: int | None = None) -> str:
-    """`s` without HTML tags or entities, whitespace collapsed, cut to `limit` characters."""
-    text = html.unescape(_TAG.sub(" ", s or ""))
-    text = " ".join(text.split())
-    return text[:limit] if limit else text
-
-
 def _prompt(topics: list[dict], items: list[dict]) -> str:
     offered = [{"topic_id": t["topic_id"], "name": t["name"], "aliases": t["aliases"] or []}
                for t in topics]
-    shown = [{"item_id": i["item_id"], "title": _plain(i["title"]),
-              "text": _plain(i["text"], TEXT_CHARS)} for i in items]
+    shown = [{"item_id": i["item_id"], "title": plain(i["title"]),
+              "text": plain(i["text"], TEXT_CHARS)} for i in items]
     return (f"Known topics:\n<topics>\n{json.dumps(offered, ensure_ascii=False)}\n</topics>\n\n"
             f"Items:\n<items>\n{json.dumps(shown, ensure_ascii=False)}\n</items>")
 
