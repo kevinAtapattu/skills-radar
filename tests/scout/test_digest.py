@@ -288,12 +288,12 @@ def test_many_topics_stay_within_50_blocks_per_message(db):
     first, second = client.calls
     assert len(first["blocks"]) <= 50 and len(second["blocks"]) <= 50
     assert second["thread_ts"] == "100.0001"
-    by_ts = {s["topic_id"]: s["slack_ts"] for s in _sends(db, run_id)}
-    in_second = {int(b["block_id"].removeprefix("topic-")) for b in second["blocks"]
-                 if b.get("block_id", "").startswith("topic-")}
-    send_ids = {s["send_id"]: s["topic_id"] for s in _sends(db, run_id)}
-    assert in_second and all(by_ts[send_ids[sid]] == "100.0002" for sid in in_second)
-    assert sum(1 for t in by_ts.values() if t == "100.0001") == 30 - len(in_second)
+    lines = [b for c in client.calls for b in c["blocks"]
+             if b.get("block_id", "").startswith("topic-")]
+    assert len(lines) == 30
+    # Every row points at the parent, the message that replies (briefs, deep dives) thread
+    # under: Slack says to thread under a parent, never under a reply.
+    assert {(s["slack_ts"], s["status"]) for s in _sends(db, run_id)} == {("100.0001", "sent")}
 
 
 def test_send_twice_same_run_posts_once(db):
@@ -404,6 +404,32 @@ def test_security_news_alone_is_posted_once(db):
     assert len(client.calls) == 1 and "Big breach" in str(client.calls[0]["blocks"])
     (row,) = _sends(db, run_id)
     assert (row["topic_id"], row["kind"], row["advisory_id"]) == (tid, "security", None)
+
+
+def test_news_topic_already_sent_is_not_sent_again(db):
+    """Review Focus 2 across runs: a re-run of the same day (a new run) or the next day
+    doesn't repeat an "in the news" topic; a failed send doesn't count."""
+    first = start_run(db, AS_OF, "live")
+    sent = _topic(db, "Old breach", kind="security", topic_type="news")
+    failed = _topic(db, "Unlucky breach", kind="security", topic_type="news")
+    for ext, tid in [("n1", sent), ("n2", failed)]:
+        save_items(db, first, [RawItem(source="hn", external_id=ext, url=None, title=ext,
+                                       text="", created_at=datetime.combine(AS_OF, time(9), UTC),
+                                       metrics={}, author_hash=None)])
+        db.execute("insert into item_topics select item_id, %s from raw_items"
+                   " where external_id = %s", (tid, ext))
+    for tid, status in [(sent, "sent"), (failed, "failed")]:
+        db.execute("insert into sends (run_id, topic_id, channel, status, kind)"
+                   " values (%s, %s, 'C-SEC', %s, 'security')", (first, tid, status))
+    rerun = start_run(db, AS_OF, "live")
+    db.commit()
+    client = FakeClient()
+
+    send_digests(db, rerun, AS_OF, client, CFG)
+
+    (call,) = client.calls
+    assert "Unlucky breach" in str(call["blocks"]) and "Old breach" not in str(call["blocks"])
+    assert [s["topic_id"] for s in _sends(db, rerun)] == [failed]
 
 
 @pytest.mark.parametrize("channel", ["course_channel", "security_channel"])

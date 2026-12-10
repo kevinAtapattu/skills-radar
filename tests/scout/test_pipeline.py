@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from radar.scout import brief as brief_mod
 from radar.scout import cli, pipeline
 from radar.scout import cluster as cluster_mod
 from radar.scout.catalog import CatalogError, CatalogItem
@@ -93,6 +94,38 @@ def env(monkeypatch, tmp_path):
     for name in ("CURATOR_URL", "CURATOR_ACCESS_KEY", "CURATOR_SECRET_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CATALOG_CSV", str(tmp_path / "no_catalog.csv"))
+    # Live runs write briefs: a canned reply, never a real LLM. No Slack unless a test sets it.
+    monkeypatch.setattr(brief_mod, "ask_json", BriefLLM())
+    monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
+
+
+class BriefLLM:
+    """brief.ask_json stand-in: records calls, cites nothing."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, system, prompt, schema, effort="low", max_tokens=4000):
+        self.calls += 1
+        return {"why_rising": [], "who": "Developers.", "lab_outline": ["Run a relay"]}
+
+
+class FakeSlack:
+    """slack_sdk.WebClient stand-in that records chat_postMessage calls."""
+
+    def __init__(self):
+        self.calls = []
+
+    def chat_postMessage(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"ok": True, "ts": f"100.{len(self.calls):04d}"}
+
+
+DIGEST_CFG = {
+    "briefs_per_day": 5, "resend": {"mention_ratio": 2.0, "min_days": 3},
+    "slack": {"course_channel": "C-COURSE", "security_channel": "C-SEC"},
+    "ghsa": {"enabled": True, "ecosystems": ["pip", "npm"], "severities": ["high", "critical"]},
+}
 
 
 def counts(db):
@@ -320,6 +353,103 @@ def test_default_cluster_fn_binds_prior_fn_to_client(monkeypatch):
     assert got == {"c": client, "t": ["MCP"], "b": AS_OF}
 
 
+# --- security, brief and digest stages (SKILLS-133092) -------------------------------------
+
+def _rows(db, table, run_id):
+    return db.execute(f"select * from {table} where run_id = %s", (run_id,)).fetchall()
+
+
+def test_default_stages_end_with_security_brief_digest():
+    assert pipeline.STAGES == ("collect", "cluster", "signals", "score", "security", "brief",
+                               "digest")
+
+
+def test_live_run_briefs_the_top_topics_and_posts_the_digest(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
+    llm = BriefLLM()
+    monkeypatch.setattr(brief_mod, "ask_json", llm)
+    client, _ = mock_client()
+    slack = FakeSlack()
+
+    run_id = pipeline.run(db, AS_OF, client=client, slack_client=slack, digest_cfg=DIGEST_CFG)
+
+    (brief,) = _rows(db, "briefs", run_id)
+    assert brief["kind"] == "brief" and llm.calls == 1
+    course = [s for s in _rows(db, "sends", run_id) if s["kind"] == "course"]
+    assert [(s["topic_id"], s["brief_id"], s["status"]) for s in course] == [
+        (brief["topic_id"], brief["brief_id"], "sent")]
+    course_posts = [c for c in slack.calls if c["channel"] == "C-COURSE"]
+    assert slack.calls[0] is course_posts[0]  # the course digest goes first
+    assert len(course_posts) == 2 and course_posts[1]["thread_ts"] == "100.0001"
+    assert course_posts[1]["text"] == "Brief: Nostr Relays"
+
+
+def test_live_run_briefs_at_most_briefs_per_day(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+
+    run_id = pipeline.run(db, AS_OF, client=client, digest_cfg={**DIGEST_CFG,
+                                                                 "briefs_per_day": 0})
+
+    assert _rows(db, "briefs", run_id) == []
+
+
+def test_backtest_never_briefs_or_posts(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
+    monkeypatch.setattr(brief_mod, "ask_json",
+                        lambda *a, **k: pytest.fail("backtests must not call the LLM"))
+    for name in ("write_briefs", "send_digests", "select_topics"):
+        monkeypatch.setattr(pipeline, name, lambda *a, n=name, **k: pytest.fail(f"{n} called"))
+    client, _ = mock_client()
+    slack = FakeSlack()
+
+    run_id = pipeline.run(db, AS_OF, mode="backtest", client=client, slack_client=slack,
+                          digest_cfg=DIGEST_CFG)
+
+    assert slack.calls == []
+    assert _rows(db, "briefs", run_id) == [] and _rows(db, "sends", run_id) == []
+    assert db.execute("select finished_at from runs where run_id = %s",
+                      (run_id,)).fetchone()["finished_at"] is not None
+
+
+@pytest.mark.parametrize("token,channels", [
+    (None, DIGEST_CFG["slack"]),
+    ("xoxb-test", {"course_channel": "", "security_channel": "C-SEC"}),
+])
+def test_live_run_without_slack_skips_the_digest_with_one_info_line(
+        db, monkeypatch, caplog, token, channels):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    if token:
+        monkeypatch.setenv("SLACK_BOT_TOKEN", token)
+    client, _ = mock_client()
+    slack = FakeSlack()
+    caplog.set_level("INFO", logger="radar.scout.pipeline")
+
+    run_id = pipeline.run(db, AS_OF, client=client, slack_client=slack,
+                          digest_cfg={**DIGEST_CFG, "slack": channels})
+
+    assert slack.calls == [] and _rows(db, "sends", run_id) == []
+    skipped = [r for r in caplog.records if "digest not sent" in r.getMessage()]
+    assert len(skipped) == 1 and skipped[0].levelname == "INFO"
+
+
+def test_rerun_of_a_sent_day_posts_nothing_new(db, monkeypatch):
+    """Review Focus 2: a second run of the same as_of finds every topic already sent today."""
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
+    client, _ = mock_client()
+    slack = FakeSlack()
+
+    pipeline.run(db, AS_OF, client=client, slack_client=slack, digest_cfg=DIGEST_CFG)
+    posted = len(slack.calls)
+    again = pipeline.run(db, AS_OF, client=client, slack_client=slack, digest_cfg=DIGEST_CFG)
+
+    assert posted > 0 and len(slack.calls) == posted
+    assert _rows(db, "briefs", again) == []
+
+
 # --- CLI ---------------------------------------------------------------------------------
 
 class FakeCon:
@@ -359,3 +489,33 @@ def test_cli_commands(wired):
 def test_cli_backfill_needs_as_of(wired):
     with pytest.raises(SystemExit):
         cli.main(["backfill"])
+
+
+def test_cli_slack_starts_socket_mode_with_the_app_token(monkeypatch):
+    started = []
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")  # pragma: allowlist secret
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
+    monkeypatch.setenv("SLACK_APP_TOKEN", "xapp-test")  # pragma: allowlist secret
+    monkeypatch.setattr(cli, "build_app", lambda con_factory: ("app", con_factory))
+
+    class Handler:
+        def __init__(self, app, token):
+            started.append((app[0], app[1] is cli.connect, token))
+
+        def start(self):
+            started.append("started")
+
+    monkeypatch.setattr(cli, "SocketModeHandler", Handler)
+
+    cli.main(["slack"])
+
+    assert started == [("app", True, "xapp-test"), "started"]
+
+
+def test_cli_slack_needs_the_app_token(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")  # pragma: allowlist secret
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")  # pragma: allowlist secret
+    monkeypatch.delenv("SLACK_APP_TOKEN", raising=False)
+
+    with pytest.raises(SystemExit, match="SLACK_APP_TOKEN"):
+        cli.main(["slack"])

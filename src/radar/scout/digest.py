@@ -54,6 +54,13 @@ where s.topic_id = any(%(ids)s) and s.kind = 'course' and r.as_of <= %(as_of)s
 order by s.topic_id, r.as_of desc, s.sent_at desc, s.send_id desc
 """
 
+# "In the news" topics already sent (not failed) in a run up to `as_of`: each is listed once.
+_SENT_NEWS = """
+select distinct s.topic_id from sends s join runs r using (run_id)
+where s.topic_id = any(%(ids)s) and s.kind = 'security' and r.as_of <= %(as_of)s
+  and s.status is distinct from 'failed'
+"""
+
 _BRIEFS = """
 select topic_id, brief_id, body from briefs
 where run_id = %s and kind = 'brief' and topic_id = any(%s)
@@ -247,7 +254,9 @@ def _fail(con, send_ids: list[int]) -> None:
 def _post_messages(con, client, channel: str, fallback: str,
                    messages: list[tuple[list[dict], list[int]]]) -> str | None:
     """Post each (blocks, send_ids) message, the first top-level and the rest threaded under
-    it, setting each message's rows' `slack_ts` as it lands. Returns the first message's ts.
+    it. As each message lands, its rows get the first message's ts as `slack_ts`: replies
+    (briefs, deep dives) thread under that parent, since Slack threads only under a parent,
+    never under a reply. Returns the first message's ts.
 
     On a Slack or network error every row not yet posted is marked failed; any other error
     is re-raised after that.
@@ -257,7 +266,7 @@ def _post_messages(con, client, channel: str, fallback: str,
         for blocks, send_ids in messages:
             ts = slack.post(client, channel, fallback, blocks=blocks, thread_ts=parent)
             parent = parent or ts
-            _set_ts(con, send_ids, ts)
+            _set_ts(con, send_ids, parent)
     except Exception as e:
         _fail(con, [sid for _, ids in messages for sid in ids])
         if not isinstance(e, (SlackClientError, OSError)):
@@ -297,12 +306,13 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
     `cfg` is `load_digest_config()`'s shape. Course topics come from `select_topics`; the
     first message lists every one (course_blocks), and each topic with a brief in this run
     gets the rendered brief as a threaded reply. Alerts and "in the news" topics default to
-    `select_alerts` and `security_news`, and go in one security message.
+    `select_alerts` and `security_news`, and go in one security message; a news topic already
+    sent (not failed) in an earlier run is left out, so each is listed once.
 
     Order: every `sends` row (`status` 'pending', with `score_at_send`, `mentions_at_send`
     and, for advisories, `payload = send_payload(alert)`) is inserted and committed in one
-    transaction, then messages are posted, then each row gets its message's `slack_ts` and
-    `status` 'sent'. A Slack error leaves the unposted rows 'failed' with no `slack_ts`.
+    transaction, then messages are posted, then each row gets its digest's parent message ts
+    as `slack_ts` and `status` 'sent'. A Slack error leaves the unposted rows 'failed' with no `slack_ts`.
 
     If the run already has sends, nothing is posted (Review Focus 2). Nothing is posted for
     empty lists. Returns the run's `course` and `security` row counts, its `failed` rows, and
@@ -327,6 +337,9 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
             alerts = select_alerts(con, run_id, as_of, cfg.get("ghsa"))
         if news is None:
             news = security_news(con, run_id, as_of, cfg.get("ghsa"), alerts=alerts)
+        sent_news = {r["topic_id"] for r in con.execute(
+            _SENT_NEWS, {"ids": [t["topic_id"] for t in news], "as_of": as_of})}
+        news = [t for t in news if t["topic_id"] not in sent_news]
         briefs = {b["topic_id"]: b for b in con.execute(
             _BRIEFS, (run_id, [r["topic_id"] for r in rows]))}
         for row in rows:
@@ -350,7 +363,7 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
     if security_ids:
         blocks = security_blocks(alerts, news)
         messages = [(m, []) for m in _pack([[b] for b in blocks])]
-        messages[0] = (messages[0][0], security_ids)  # every row points at the digest's ts
+        messages[0] = (messages[0][0], security_ids)
         _post_messages(con, client, security_ch,
                        f"Security alerts: {len(alerts)} advisories for {as_of:%Y-%m-%d}",
                        messages)
