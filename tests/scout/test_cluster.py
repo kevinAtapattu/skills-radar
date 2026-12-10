@@ -50,10 +50,12 @@ class FakeLLM:
 
     def __init__(self, reply=None):
         self.calls = []
+        self.max_tokens = []
         self.reply = reply or (lambda ids: [_verdict(i, tech=False) for i in ids])
 
-    def __call__(self, system, prompt, schema, effort="low"):
+    def __call__(self, system, prompt, schema, effort="low", max_tokens=4000):
         self.calls.append(prompt)
+        self.max_tokens.append(max_tokens)
         return {"items": self.reply(_ids(prompt))}
 
 
@@ -141,6 +143,7 @@ def test_batches_of_100(db, monkeypatch):
     result = cluster(db, run_id, AS_OF, Prior())
 
     assert [len(_ids(p)) for p in llm.calls] == [100, 100, 50]
+    assert llm.max_tokens == [16000] * 3  # a 100-item reply can exceed the 4000 default
     assert result == {"assigned": 0, "created": 0, "dropped": 250, "unassigned": 0}
 
 
@@ -151,7 +154,7 @@ def test_each_batch_is_committed_before_the_next(db, monkeypatch):
     db.commit()
     calls = []
 
-    def flaky(system, prompt, schema, effort="low"):
+    def flaky(system, prompt, schema, effort="low", max_tokens=4000):
         calls.append(prompt)
         if len(calls) == 2:
             raise RuntimeError("LLM stopped early: max_tokens")
@@ -252,3 +255,24 @@ def test_plain_keeps_angle_brackets_that_are_not_html():
     assert cluster_mod._plain("Rust's Vec<T> and Option<i32> when x < y") == \
         "Rust's Vec<T> and Option<i32> when x < y"
     assert cluster_mod._plain("<P>One<br>two <PRE><CODE>x</code></pre>") == "One two x"
+
+
+def test_cluster_asks_for_large_replies(db, monkeypatch):
+    run_id = start_run(db, AS_OF, "live")
+    _hot(db, run_id, "a")
+    db.commit()
+    seen = []
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs)
+        return {"items": [_verdict(i, tech=False) for i in _ids(args[1])]}
+
+    monkeypatch.setattr(cluster_mod, "ask_json", spy)
+    cluster(db, run_id, AS_OF, Prior())
+    assert seen and seen[0]["max_tokens"] == 16000
+
+
+def test_prompt_says_new_model_generations_are_new_topics():
+    system = cluster_mod.PROMPT_FILE.read_text()
+    assert "without version numbers" not in system
+    assert "GPT-5" in system and "Llama 4" in system

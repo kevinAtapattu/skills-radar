@@ -12,9 +12,10 @@ Return exactly one entry per item, with its item_id:
    An item about a company is tech only if it's about one of its specific products or technologies.
 
 2. A known topic: set `tech` to true, `topic_id` to the known topic's id and `new_topic` to null.
-   Reuse a known topic whenever the item is about the same thing under another name, spelling,
-   version or abbreviation ("Jev decision model" and "TypeSafe Jev" are one topic if TypeSafe Jev
-   is a variant of Jev). Only use a topic_id from the known list.
+   Reuse a known topic only when the item is about the same thing under a different name or
+   spelling ("Jev decision model" and "TypeSafe Jev" are one topic if they name the same model).
+   A new model generation or major release is a NEW topic, not the old one: GPT-5 is not GPT-4,
+   and Llama 4 is not Llama 3. Only use a topic_id from the known list.
 
 3. A new topic: set `tech` to true, `topic_id` to null and fill `new_topic`.
    If several items in this list share a new topic, give each the same `name`.
@@ -25,7 +26,8 @@ tool, model, method or incident. Never a broad field on its own: not "AI", "prog
 it discusses; if there is none, mark it not tech.
 
 `new_topic` fields:
-- `name`: the topic's usual name, as people write it, without version numbers ("LangGraph", not "LangGraph v0.2").
+- `name`: the topic's usual name, as people write it. Keep a model's generation number ("GPT-5", "Llama 4");
+  leave out minor release numbers of tools ("LangGraph", not "LangGraph v0.2").
 - `description`: one short sentence (at most 15 words) saying what it is.
 - `kind`:
   - `security`: a specific vulnerability, breach or compromised package that someone may need to act on (e.g. the xz backdoor, a named CVE).

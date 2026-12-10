@@ -12,11 +12,11 @@ def _client():
     return anthropic.Anthropic()
 
 
-def ask_json(system, prompt, schema, effort="low"):
+def ask_json(system, prompt, schema, effort="low", max_tokens=4000):
     """Send one prompt and return the reply as a dict that matches `schema` (JSON Schema)."""
     r = _client().beta.messages.create(
         model=MODEL,
-        max_tokens=4000,
+        max_tokens=max_tokens,
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},

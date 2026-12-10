@@ -13,9 +13,15 @@ from rapidfuzz import fuzz
 
 # Repo root is three levels above src/radar/scout/, so this works from any cwd.
 ALIASES_FILE = Path(__file__).resolve().parents[3] / "config" / "skill_aliases.json"
-FUZZY_MIN = 85  # rapidfuzz ratio (0-100), i.e. Levenshtein similarity >= 0.85
+# A spelling-level merge needs ratio >= FUZZY_MIN and both names at least FUZZY_MIN_CHARS long;
+# short names that differ by a letter or two ("preact"/"react", "nest js"/"next js") are
+# different things, so those are left to the LLM.
+FUZZY_MIN = 90  # rapidfuzz ratio (0-100), i.e. Levenshtein similarity >= 0.90
+FUZZY_MIN_CHARS = 8
 
-_VERSION = re.compile(r"\bv?\d+(\.\d+)*\b")
+# Only explicit "v" versions ("v0.2") are dropped. Bare numbers stay, so model generations
+# ("GPT-4" vs "GPT-5", "Llama 3" vs "Llama 4") remain separate topics.
+_VERSION = re.compile(r"\bv\d+(\.\d+)*\b")
 _PUNCT = re.compile(r"[^\w\s+#]|_")
 
 
@@ -27,7 +33,7 @@ def load_aliases() -> dict[str, str]:
 
 @lru_cache(maxsize=65536)
 def _normalise(name: str) -> str:
-    """Lowercase; drop version numbers and punctuation other than `+#`; collapse whitespace."""
+    """Lowercase; drop `v` versions and punctuation other than `+#`; collapse whitespace."""
     lowered = name.lower()
     text = _PUNCT.sub(" ", _VERSION.sub(" ", lowered))
     # A name that is only a version ("2025") would vanish; keep it rather than return "".
@@ -53,8 +59,8 @@ def match_topic(name: str, known: list[dict], aliases: dict) -> int | None:
 
     `known` rows have `topic_id`, `canonical_name` and `aliases` (raw names). An exact
     canonical match against a topic's name or any alias wins; otherwise the best
-    `fuzz.ratio >= FUZZY_MIN` does. Different names for the same thing ("TypeSafe Jev")
-    are left to the LLM.
+    `fuzz.ratio >= FUZZY_MIN` between names both at least FUZZY_MIN_CHARS long does.
+    Different names for the same thing ("TypeSafe Jev") are left to the LLM.
     """
     normalised_map = _normalised_map(aliases)  # built once, not once per alias
     target = _canonical(name, normalised_map)
@@ -64,7 +70,10 @@ def match_topic(name: str, known: list[dict], aliases: dict) -> int | None:
                  *(_canonical(a, normalised_map) for a in row["aliases"] or [])}
         if target in forms:
             return row["topic_id"]
-        ratio = max(fuzz.ratio(target, form) for form in forms)
+        long_forms = [f for f in forms if len(f) >= FUZZY_MIN_CHARS]
+        if len(target) < FUZZY_MIN_CHARS or not long_forms:
+            continue
+        ratio = max(fuzz.ratio(target, form) for form in long_forms)
         if ratio > best_ratio:
             best_id, best_ratio = row["topic_id"], ratio
     return best_id if best_ratio >= FUZZY_MIN else None

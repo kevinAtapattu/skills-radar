@@ -21,6 +21,7 @@ TOPIC_TYPES = ["framework_tool", "technique", "model_release", "concept", "news"
 OFFER_DAYS = 60    # topics with an item this recent are offered to the LLM
 OFFER_MAX = 300
 TEXT_CHARS = 300   # excerpt length shown to the LLM
+MAX_TOKENS = 16000  # a 100-item reply with many new topics exceeds ask_json's 4000 default
 
 _NEW_TOPIC = {
     "type": "object",
@@ -149,7 +150,7 @@ def cluster(con, run_id: int, as_of: date, prior_fn: Callable[[list[str], date],
                                          "limit": OFFER_MAX}).fetchall()
         offered_ids = {t["topic_id"] for t in offered}
         known_ids = {r["topic_id"] for r in con.execute("select topic_id from topics")}
-        reply = ask_json(system, _prompt(offered, batch), SCHEMA)
+        reply = ask_json(system, _prompt(offered, batch), SCHEMA, max_tokens=MAX_TOKENS)
         verdicts = {}
         for v in reply["items"]:
             verdicts.setdefault(v["item_id"], v)  # the first verdict for an item wins

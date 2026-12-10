@@ -17,13 +17,26 @@ def test_canonical_maps_through_aliases():
     assert canonical("ai-agent", {"AI Agent": "AI Agents"}) == "ai agents"
 
 
+def test_canonical_keeps_model_generations_apart():
+    aliases = load_aliases()
+    assert canonical("LangGraph v0.2", aliases) == "langgraph"
+    assert canonical("GPT-5", aliases) == "gpt 5"
+    assert canonical("GPT-5", aliases) != canonical("GPT-4", aliases)
+    assert canonical("Gemini 2.5", aliases) == "gemini 2 5"  # "." is punctuation
+    assert canonical("Llama 4", aliases) == "llama 4"
+    assert canonical("Llama 4", aliases) != canonical("LlamaIndex", aliases)
+    assert canonical("Llama", aliases) == "llama"
+
+
 def test_canonical_never_returns_empty():
     assert canonical("2025", {}) == "2025"
 
 
 def test_skill_aliases_file_is_flat_raw_to_canonical():
     aliases = load_aliases()
-    assert len(aliases) == 518
+    assert len(aliases) == 513  # 518 from the skill map, minus 5 loose entries (fix round 1)
+    assert not {"Llama", "AI Alignment", "LLM", "Programmer",
+                "Machine Learning Libraries"} & aliases.keys()
     assert aliases["AI Agent"] == "AI Agents"
     assert all(isinstance(k, str) and isinstance(v, str) for k, v in aliases.items())
 
@@ -37,6 +50,16 @@ def test_match_topic_exact_alias_and_fuzzy():
 def test_match_topic_leaves_meaning_to_the_llm():
     assert match_topic("TypeSafe Jev", JEV, {}) is None
     assert match_topic("Anything", [], {}) is None
+
+
+def test_match_topic_does_not_merge_similar_short_names():
+    react = [{"topic_id": 1, "canonical_name": "react", "aliases": []}]
+    nextjs = [{"topic_id": 2, "canonical_name": "next js", "aliases": ["Next.js"]}]
+    assert match_topic("Preact", react, {}) is None      # ratio 90.9, but under 8 chars
+    assert match_topic("Nest.js", nextjs, {}) is None    # ratio 85.7
+    gpt4 = [{"topic_id": 3, "canonical_name": "gpt 4", "aliases": []}]
+    assert match_topic("GPT-5", gpt4, load_aliases()) is None
+    assert match_topic("GPT 4", gpt4, load_aliases()) == 3
 
 
 def test_create_or_merge_adds_alias(db):
