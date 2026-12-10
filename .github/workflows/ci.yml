@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # exact: no major-version tag is published
       - run: uv sync --locked
       - run: uv run pre-commit run --all-files --show-diff-on-failure
 
@@ -44,7 +44,7 @@ jobs:
       TEST_DATABASE_URL: postgresql://radar:radar@localhost:5432/radar # pragma: allowlist secret
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # exact: no major-version tag is published
       - run: uv sync --locked
       - run: uv run pytest -rs --junitxml=junit.xml
       # DB tests skip when Postgres is unreachable, which would turn CI green without testing.
