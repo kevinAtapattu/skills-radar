@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded PR runs; every push to main (incl. coord commits) gets a result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -48,6 +49,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run pytest -rs --junitxml=junit.xml
       # DB tests skip when Postgres is unreachable, which would turn CI green without testing.
+      # Note: junit counts xfail as skipped, so @pytest.mark.xfail also fails here.
       - name: Fail if any test was skipped
         run: |
           python3 - <<'PY'

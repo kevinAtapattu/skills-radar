@@ -2,20 +2,21 @@ name: Claude Review
 
 # One Claude Haiku review per PR: when it opens or leaves draft.
 # To review again, add the `claude-review` label (it is removed after the run).
-# Comments only; it never blocks merging. PRs from forks are skipped by the action.
+# Comments only; it never blocks merging. PRs from forks are skipped.
 on:
   pull_request:
     types: [opened, ready_for_review, labeled]
-
-concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 
 jobs:
   review:
     if: >-
       !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'labeled' || github.event.label.name == 'claude-review')
+    # Job-level, so skipped runs (e.g. another label added) don't cancel a running review.
+    concurrency:
+      group: claude-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -56,6 +57,7 @@ jobs:
 
       - name: Remove the claude-review label
         if: always() && github.event.action == 'labeled'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr edit ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --remove-label claude-review
