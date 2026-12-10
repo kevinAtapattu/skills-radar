@@ -35,12 +35,13 @@ where source = 'ghsa'
 """
 
 # The latest send of each advisory from runs up to `as_of` (this run included, so a re-run
-# after sending selects nothing new).
+# after sending selects nothing new). Sends that failed to post never reached Slack.
 _LAST_SENDS = """
 select distinct on (s.advisory_id) s.advisory_id, s.payload
 from sends s
 join runs r using (run_id)
 where s.advisory_id = any(%(ids)s) and r.as_of <= %(as_of)s
+  and s.status is distinct from 'failed'
 order by s.advisory_id, r.as_of desc, s.sent_at desc, s.send_id desc
 """
 

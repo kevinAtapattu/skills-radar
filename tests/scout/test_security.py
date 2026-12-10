@@ -105,6 +105,25 @@ def test_resend_compares_with_the_latest_send(db):
     assert select_alerts(db, run_id, AS_OF, cfg=CFG) == []
 
 
+def test_resend_ignores_failed_sends(db):
+    """A send that failed to post never reached Slack, so the advisory counts as never sent,
+    and a failed re-send doesn't replace the last real send."""
+    earlier = start_run(db, AS_OF - timedelta(days=3), "live")
+    run_id = start_run(db, AS_OF, "live")
+    _advisory(db, earlier, "GHSA-failed", updated=_at(AS_OF))
+    _advisory(db, earlier, "GHSA-rose", severity="critical", updated=_at(AS_OF))
+    for ghsa, severity in [("GHSA-failed", "high"), ("GHSA-rose", "critical")]:
+        db.execute("insert into sends (run_id, advisory_id, channel, status, payload)"
+                   " values (%s, %s, 'security', 'failed', %s)",
+                   (run_id, ghsa, Jsonb({"severity": severity,
+                                         "packages": [_pkg(f"pkg-{ghsa}")]})))
+    _sent(db, earlier, "GHSA-rose", {"severity": "high", "packages": [_pkg("pkg-GHSA-rose")]})
+
+    alerts = {a["ghsa_id"]: a["reason"] for a in select_alerts(db, run_id, AS_OF, cfg=CFG)}
+
+    assert alerts == {"GHSA-failed": "new", "GHSA-rose": "severity_rose"}
+
+
 def test_fix_added_for_one_of_two_ranges_of_a_package(db):
     earlier = start_run(db, AS_OF - timedelta(days=3), "live")
     run_id = start_run(db, AS_OF, "live")

@@ -1,0 +1,418 @@
+"""Daily digests: course-topic selection (resend rule, spec §6.9) and Slack messages (§6.10).
+
+A fake WebClient records every call; Slack is never called.
+"""
+from datetime import UTC, date, datetime, time, timedelta
+
+import pytest
+from psycopg.pq import TransactionStatus
+from psycopg.types.json import Jsonb
+from slack_sdk.errors import SlackApiError
+
+from radar.common.slack import SECTION_LIMIT
+from radar.scout.digest import course_blocks, security_blocks, select_topics, send_digests
+from radar.scout.items import RawItem, save_items
+from radar.scout.runs import start_run
+from radar.scout.security import select_alerts, send_payload
+
+AS_OF = date(2026, 12, 9)
+CFG = {
+    "briefs_per_day": 5,
+    "resend": {"mention_ratio": 2.0, "min_days": 3},
+    "slack": {"course_channel": "C-COURSE", "security_channel": "C-SEC"},
+    "ghsa": {"enabled": True, "ecosystems": ["pip", "npm"], "severities": ["high", "critical"]},
+}
+ACTIONS = ["approve", "reject", "too_early", "already_covered"]
+
+
+class FakeClient:
+    """slack_sdk.WebClient stand-in: records chat_postMessage kwargs, answers with a new ts.
+
+    `fail_on` is the 1-based call number that raises SlackApiError; `on_post(kwargs)` runs
+    before each answer.
+    """
+
+    def __init__(self, fail_on=None, on_post=None):
+        self.calls = []
+        self.fail_on = fail_on
+        self.on_post = on_post
+
+    def chat_postMessage(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.on_post:
+            self.on_post(kwargs)
+        if len(self.calls) == self.fail_on:
+            raise SlackApiError("channel_not_found", {"ok": False, "error": "channel_not_found"})
+        return {"ok": True, "ts": f"100.{len(self.calls):04d}", "channel": kwargs["channel"]}
+
+
+# --- fixtures ----------------------------------------------------------------------------
+
+def _topic(db, name, kind="course", topic_type="framework_tool") -> int:
+    return db.execute(
+        "insert into topics (name, canonical_name, kind, topic_type, first_seen)"
+        " values (%s, lower(%s), %s, %s, %s) returning topic_id",
+        (name, name, kind, topic_type, AS_OF)).fetchone()["topic_id"]
+
+
+def _score(db, run_id, tid, priority, as_of=AS_OF, labels=("framework_tool",)):
+    db.execute(
+        "insert into topic_scores (run_id, topic_id, as_of, priority, n, u, r, t, coverage,"
+        " stage, labels, breakdown) values (%s, %s, %s, %s, 0.9, 0.5, 0.4, 1.0, 'none',"
+        " 'emerging', %s, %s)",
+        (run_id, tid, as_of, priority, list(labels), Jsonb({"catalog_source": None})))
+
+
+def _mentions(db, tid, per_day, as_of=AS_OF):
+    """`per_day` mentions on each of days 0-2 before `as_of` (so 3 x per_day in the window)."""
+    for d in range(3):
+        db.execute("insert into topic_signals (topic_id, day, source, mentions, authors)"
+                   " values (%s, %s, 'hn', %s, 1)", (tid, as_of - timedelta(days=d), per_day))
+
+
+def _sent(db, tid, as_of, mentions, status="sent"):
+    run_id = start_run(db, as_of, "live")
+    db.execute("insert into sends (run_id, topic_id, channel, status, mentions_at_send, kind)"
+               " values (%s, %s, 'C-COURSE', %s, %s, 'course')", (run_id, tid, status, mentions))
+    db.commit()
+
+
+def _brief(db, tid, run_id, who="ML engineers.") -> int:
+    body = {"why_rising": [], "who": who, "lab_outline": ["Install it"]}
+    brief_id = db.execute("insert into briefs (topic_id, run_id, kind, body, prompt)"
+                          " values (%s, %s, 'brief', %s, 'brief_v1') returning brief_id",
+                          (tid, run_id, Jsonb(body))).fetchone()["brief_id"]
+    db.commit()
+    return brief_id
+
+
+def _course_day(db, n_topics, n_briefs):
+    """A live run with `n_topics` scored course topics (Topic 0 highest) and briefs for the
+    first `n_briefs`; returns (run_id, topic ids by rank)."""
+    run_id = start_run(db, AS_OF, "live")
+    tids = []
+    for i in range(n_topics):
+        tid = _topic(db, f"Topic {i}")
+        _score(db, run_id, tid, 0.9 - i * 0.1)
+        _mentions(db, tid, 2 + i)
+        tids.append(tid)
+    db.commit()
+    for tid in tids[:n_briefs]:
+        _brief(db, tid, run_id)
+    return run_id, tids
+
+
+def _sends(db, run_id):
+    return db.execute("select * from sends where run_id = %s order by send_id",
+                      (run_id,)).fetchall()
+
+
+def _buttons(block):
+    return [(e["action_id"], e["value"]) for e in block["elements"]]
+
+
+def _advisory(db, run_id, ghsa="GHSA-aaaa-bbbb-cccc", severity="critical"):
+    published = datetime.combine(AS_OF, time(12), UTC)
+    save_items(db, run_id, [RawItem(
+        source="ghsa", external_id=ghsa, url=f"https://github.com/advisories/{ghsa}",
+        title="Remote code execution in demo-pkg", text="", created_at=published,
+        metrics={"cve_id": "CVE-2026-0001", "severity": severity,
+                 "packages": [{"ecosystem": "pip", "name": "demo-pkg",
+                               "vulnerable_range": "< 1.0.1", "fixed_version": "1.0.1"}],
+                 "published_at": published.isoformat(), "updated_at": published.isoformat()},
+        author_hash=None)])
+    db.commit()
+
+
+# --- select_topics: resend rule ----------------------------------------------------------
+
+def test_resend_rule_mentions_doubled_and_3_days(db):
+    new = _topic(db, "Never sent")
+    doubled = _topic(db, "Doubled, 4 days ago")
+    short = _topic(db, "Not quite doubled")
+    recent = _topic(db, "Doubled, 2 days ago")
+    exact = _topic(db, "Exactly doubled, exactly 3 days ago")
+    db.commit()
+    _sent(db, doubled, AS_OF - timedelta(days=4), mentions=6)
+    _sent(db, short, AS_OF - timedelta(days=4), mentions=6)
+    _sent(db, recent, AS_OF - timedelta(days=2), mentions=6)
+    _sent(db, exact, AS_OF - timedelta(days=3), mentions=6)
+    run_id = start_run(db, AS_OF, "live")
+    for priority, tid, per_day in [(0.2, new, 1), (0.5, doubled, 5), (0.9, short, 3),
+                                   (0.8, recent, 5), (0.4, exact, 4)]:
+        _score(db, run_id, tid, priority)
+        _mentions(db, tid, per_day)  # 3, 15, 9, 15, 12 mentions in days 0-2
+    db.commit()
+
+    rows = select_topics(db, run_id, AS_OF, CFG)
+
+    # 9 < 2 x 6 and a send 2 days ago are out; the rest are ordered by priority.
+    assert [r["topic_id"] for r in rows] == [doubled, exact, new]
+    by_id = {r["topic_id"]: r for r in rows}
+    assert by_id[new]["mentions"] == 3 and by_id[new]["last_send"] is None
+    assert by_id[doubled]["mentions"] == 15
+    assert by_id[doubled]["last_send"] == {"as_of": AS_OF - timedelta(days=4),
+                                           "status": "sent", "mentions_at_send": 6}
+
+
+def test_resend_rule_ignores_failed_sends(db):
+    tid = _topic(db, "Failed yesterday")
+    db.commit()
+    _sent(db, tid, AS_OF - timedelta(days=5), mentions=3)
+    _sent(db, tid, AS_OF - timedelta(days=1), mentions=3, status="failed")
+    run_id = start_run(db, AS_OF, "live")
+    _score(db, run_id, tid, 0.5)
+    _mentions(db, tid, 2)  # 6 = 2 x 3 from the last non-failed send, 5 days ago
+    db.commit()
+
+    rows = select_topics(db, run_id, AS_OF, CFG)
+
+    assert [r["topic_id"] for r in rows] == [tid]
+    assert rows[0]["last_send"]["as_of"] == AS_OF - timedelta(days=5)
+
+
+def test_select_topics_only_course_topics_scored_in_this_run(db):
+    other = start_run(db, AS_OF - timedelta(days=1), "live")
+    run_id = start_run(db, AS_OF, "live")
+    course = _topic(db, "Course")
+    security = _topic(db, "Breach", kind="security", topic_type="news")
+    yesterday = _topic(db, "Yesterday only")
+    for tid in (course, security):
+        _score(db, run_id, tid, 0.5)
+    _score(db, other, yesterday, 0.9, as_of=AS_OF - timedelta(days=1))
+    db.commit()
+
+    assert [r["topic_id"] for r in select_topics(db, run_id, AS_OF, CFG)] == [course]
+
+
+# --- course_blocks / security_blocks -----------------------------------------------------
+
+ROW = {"send_id": 41, "topic_id": 7, "name": "Nostr <Relays>", "topic_type": "framework_tool",
+       "priority": 0.31254, "n": 0.951, "u": 0.5376, "r": 0.6112, "t": 1.0, "stage": "sweet spot",
+       "labels": ["framework_tool", "noise?"], "brief_id": 3, "mentions": 15,
+       "last_send": None}
+
+
+def test_course_line_has_priority_nurt_stage_labels_and_buttons():
+    blocks = course_blocks([ROW, {**ROW, "send_id": 42, "brief_id": None}], AS_OF)
+
+    line, actions = blocks[1], blocks[2]
+    assert line["block_id"] == "topic-41" and actions["block_id"] == "actions-41"
+    text = line["text"]["text"]
+    assert text.startswith("1. *Nostr &lt;Relays&gt;*")
+    for part in ["priority 0.31", "N·U·R·T 0.95·0.54·0.61·1.00", "sweet spot",
+                 "framework_tool, noise?"]:
+        assert part in text, part
+    assert _buttons(actions) == [(a, "41") for a in ACTIONS]  # has a brief: no Write brief
+    assert _buttons(blocks[4]) == [(a, "42") for a in [*ACTIONS, "write_brief"]]
+    assert all(len(b["text"]["text"]) <= SECTION_LIMIT for b in blocks if b["type"] == "section")
+
+
+def test_resent_line_says_when_and_how_mentions_grew():
+    last = {"as_of": date(2026, 12, 1), "status": "rejected", "mentions_at_send": 6}
+
+    text = course_blocks([{**ROW, "last_send": last}], AS_OF)[1]["text"]["text"]
+
+    assert "sent before on 2026-12-01 (rejected); mentions since went from 6 to 15" in text
+
+
+def test_security_blocks_list_alerts_then_news():
+    alert = {"ghsa_id": "GHSA-x", "cve_id": None, "severity": "high", "summary": "Bad & worse",
+             "url": "https://github.com/advisories/GHSA-x", "reason": "fix_added",
+             "packages": [{"ecosystem": "npm", "name": "left-pad", "vulnerable_range": "< 2",
+                           "fixed_version": "2.0.0"}]}
+    news = [{"topic_id": 9, "name": "Big <breach>", "description": "Tokens leaked.",
+             "links": [{"title": "Write-up", "url": "https://example.com/w"}]}]
+
+    texts = [b["text"]["text"] for b in security_blocks([alert], news) if b["type"] == "section"]
+
+    joined = "\n".join(texts)
+    assert "Bad &amp; worse" in joined and "<https://github.com/advisories/GHSA-x|GHSA-x>" in joined
+    assert "fix added" in joined
+    assert joined.index("GHSA-x") < joined.index("*In the news*") < joined.index("Big &lt;breach&gt;")
+    assert "<https://example.com/w|Write-up>" in joined
+    assert security_blocks([], []) == []
+
+
+# --- send_digests ------------------------------------------------------------------------
+
+def test_every_new_topic_listed_top5_briefed(db):
+    run_id, tids = _course_day(db, n_topics=7, n_briefs=5)
+    client = FakeClient()
+
+    result = send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert result == {"course": 7, "security": 0, "failed": 0, "posted": True}
+    parent, *replies = client.calls
+    assert parent["channel"] == "C-COURSE" and "thread_ts" not in parent
+    lines = [b for b in parent["blocks"] if b.get("block_id", "").startswith("topic-")]
+    assert [ln["text"]["text"].split("*")[1] for ln in lines] == [f"Topic {i}" for i in range(7)]
+    assert len(replies) == 5
+    assert all(r["thread_ts"] == "100.0001" and r["channel"] == "C-COURSE" for r in replies)
+    assert [r["text"] for r in replies] == [f"Brief: Topic {i}" for i in range(5)]
+    assert all(c["unfurl_links"] is False and c["unfurl_media"] is False for c in client.calls)
+
+    sends = _sends(db, run_id)
+    assert [s["topic_id"] for s in sends] == tids
+    assert all(s["slack_ts"] == "100.0001" and s["status"] == "sent" for s in sends)
+    assert all(s["kind"] == "course" and s["channel"] == "C-COURSE" for s in sends)
+    assert [s["mentions_at_send"] for s in sends] == [3 * (2 + i) for i in range(7)]
+    assert [round(s["score_at_send"], 2) for s in sends] == [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3]
+    assert [s["brief_id"] is not None for s in sends] == [True] * 5 + [False] * 2
+    actions = [b for b in parent["blocks"] if b["type"] == "actions"]
+    assert [_buttons(a) for a in actions] == [
+        [(a, str(s["send_id"])) for a in ACTIONS + (["write_brief"] if s["brief_id"] is None
+                                                    else [])] for s in sends]
+
+
+def test_long_brief_is_split_into_sections_of_at_most_3000(db):
+    run_id = start_run(db, AS_OF, "live")
+    tid = _topic(db, "Wordy")
+    _score(db, run_id, tid, 0.5)
+    db.commit()
+    _brief(db, tid, run_id, who="\n".join("w" * 900 for _ in range(6)))
+    client = FakeClient()
+
+    send_digests(db, run_id, AS_OF, client, CFG)
+
+    blocks = client.calls[1]["blocks"]
+    assert len(blocks) > 1 and all(len(b["text"]["text"]) <= SECTION_LIMIT for b in blocks)
+
+
+def test_many_topics_stay_within_50_blocks_per_message(db):
+    run_id, tids = _course_day(db, n_topics=30, n_briefs=0)
+    client = FakeClient()
+
+    send_digests(db, run_id, AS_OF, client, CFG)
+
+    first, second = client.calls
+    assert len(first["blocks"]) <= 50 and len(second["blocks"]) <= 50
+    assert second["thread_ts"] == "100.0001"
+    by_ts = {s["topic_id"]: s["slack_ts"] for s in _sends(db, run_id)}
+    in_second = {int(b["block_id"].removeprefix("topic-")) for b in second["blocks"]
+                 if b.get("block_id", "").startswith("topic-")}
+    send_ids = {s["send_id"]: s["topic_id"] for s in _sends(db, run_id)}
+    assert in_second and all(by_ts[send_ids[sid]] == "100.0002" for sid in in_second)
+    assert sum(1 for t in by_ts.values() if t == "100.0001") == 30 - len(in_second)
+
+
+def test_send_twice_same_run_posts_once(db):
+    run_id, _ = _course_day(db, n_topics=3, n_briefs=1)
+    _advisory(db, run_id)
+    client = FakeClient()
+
+    first = send_digests(db, run_id, AS_OF, client, CFG)
+    calls = len(client.calls)
+    second = send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert first == {"course": 3, "security": 1, "failed": 0, "posted": True}
+    assert second == {"course": 3, "security": 1, "failed": 0, "posted": False}
+    assert len(client.calls) == calls
+    assert len(_sends(db, run_id)) == 4
+
+
+def test_empty_posts_nothing(db):
+    run_id = start_run(db, AS_OF, "live")
+    client = FakeClient()
+
+    result = send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert result == {"course": 0, "security": 0, "failed": 0, "posted": False}
+    assert client.calls == [] and _sends(db, run_id) == []
+
+
+def test_rows_are_committed_before_posting(db):
+    run_id, _ = _course_day(db, n_topics=2, n_briefs=0)
+    seen = []
+
+    def check(kwargs):
+        status = db.info.transaction_status  # before this check's own read starts one
+        rows = db.execute("select status, slack_ts from sends where run_id = %s",
+                          (run_id,)).fetchall()
+        seen.append((status, rows))
+        db.rollback()  # end the read
+
+    send_digests(db, run_id, AS_OF, FakeClient(on_post=check), CFG)
+
+    status, rows = seen[0]
+    assert status == TransactionStatus.IDLE  # the inserts were committed before posting
+    assert rows == [{"status": "pending", "slack_ts": None}] * 2
+
+
+def test_slack_error_leaves_rows_failed_and_they_are_ignored_later(db):
+    run_id, tids = _course_day(db, n_topics=2, n_briefs=0)
+
+    result = send_digests(db, run_id, AS_OF, FakeClient(fail_on=1), CFG)
+
+    assert result == {"course": 2, "security": 0, "failed": 2, "posted": True}
+    assert [(s["status"], s["slack_ts"]) for s in _sends(db, run_id)] == [("failed", None)] * 2
+    # The next day the topics are selected again: a failed send doesn't count as sent.
+    tomorrow = start_run(db, AS_OF + timedelta(days=1), "live")
+    for tid in tids:
+        _score(db, tomorrow, tid, 0.5, as_of=AS_OF + timedelta(days=1))
+    db.commit()
+    assert {r["topic_id"] for r in select_topics(db, tomorrow, AS_OF + timedelta(days=1),
+                                                 CFG)} == set(tids)
+
+
+def test_security_error_does_not_stop_the_course_digest(db):
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+    _advisory(db, run_id)
+
+    result = send_digests(db, run_id, AS_OF, FakeClient(fail_on=2), CFG)
+
+    assert result["failed"] == 1
+    rows = {s["kind"]: s for s in _sends(db, run_id)}
+    assert rows["course"]["status"] == "sent" and rows["security"]["status"] == "failed"
+
+
+def test_security_digest_stores_the_payload_of_each_advisory(db):
+    run_id = start_run(db, AS_OF, "live")
+    _advisory(db, run_id)
+    alert = select_alerts(db, run_id, AS_OF, CFG["ghsa"])[0]
+    client = FakeClient()
+
+    result = send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert result == {"course": 0, "security": 1, "failed": 0, "posted": True}
+    (call,) = client.calls
+    assert call["channel"] == "C-SEC" and "thread_ts" not in call
+    assert "GHSA-aaaa-bbbb-cccc" in str(call["blocks"])
+    (row,) = _sends(db, run_id)
+    assert (row["advisory_id"], row["topic_id"], row["kind"]) == ("GHSA-aaaa-bbbb-cccc", None,
+                                                                  "security")
+    assert row["payload"] == send_payload(alert)
+    assert (row["status"], row["slack_ts"]) == ("sent", "100.0001")
+    # Re-running the selection after the send: nothing new to alert about.
+    assert select_alerts(db, run_id, AS_OF, CFG["ghsa"]) == []
+
+
+def test_security_news_alone_is_posted_once(db):
+    run_id = start_run(db, AS_OF, "live")
+    tid = _topic(db, "Big breach", kind="security", topic_type="news")
+    save_items(db, run_id, [RawItem(source="hn", external_id="n1", url="https://example.com/n",
+                                    title="Breach write-up", text="",
+                                    created_at=datetime.combine(AS_OF, time(9), UTC),
+                                    metrics={}, author_hash=None)])
+    db.execute("insert into item_topics select item_id, %s from raw_items", (tid,))
+    db.commit()
+    client = FakeClient()
+
+    assert send_digests(db, run_id, AS_OF, client, CFG)["security"] == 1
+    send_digests(db, run_id, AS_OF, client, CFG)
+
+    assert len(client.calls) == 1 and "Big breach" in str(client.calls[0]["blocks"])
+    (row,) = _sends(db, run_id)
+    assert (row["topic_id"], row["kind"], row["advisory_id"]) == (tid, "security", None)
+
+
+@pytest.mark.parametrize("channel", ["course_channel", "security_channel"])
+def test_missing_channel_raises_before_anything_is_stored(db, channel):
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+    _advisory(db, run_id)
+    cfg = {**CFG, "slack": {**CFG["slack"], channel: ""}}
+
+    with pytest.raises(ValueError, match=channel):
+        send_digests(db, run_id, AS_OF, FakeClient(), cfg)
+
+    assert _sends(db, run_id) == []

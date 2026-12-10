@@ -152,6 +152,20 @@ def test_write_brief_is_idempotent_per_topic_and_run(db, monkeypatch):
     assert db.execute("select count(*) as n from briefs").fetchone()["n"] == 1
 
 
+def test_write_brief_concurrent_insert_returns_the_stored_brief(db, monkeypatch):
+    """Two workers both see no brief and both call the LLM: the second insert does nothing
+    and returns the first worker's brief, so there is one brief per topic, run and kind."""
+    run_id, tid, ids = _setup(db)
+    monkeypatch.setattr(brief, "ask_json", FakeLLM(_reply(ids[:2])))
+    first = write_brief(db, tid, run_id)
+    monkeypatch.setattr(brief, "_existing", lambda *a: None)  # the race: the check missed it
+
+    second = write_brief(db, tid, run_id)
+
+    assert second == first
+    assert db.execute("select count(*) as n from briefs").fetchone()["n"] == 1
+
+
 # --- render_brief ------------------------------------------------------------------------
 
 TOPIC = {"name": "Jev", "topic_type": "model_release"}
