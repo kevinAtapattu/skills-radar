@@ -74,7 +74,7 @@ Running the bot on a team Claude seat (claude.ai) was ruled out. Seats are meant
 
 | Source | What we take | Date filter for backtest | Status |
 |---|---|---|---|
-| Hacker News (Algolia HN Search API, `search_by_date` with `created_at_i` filters) | Stories and Show HN posts: title, URL, points, comment count, created time | Yes | Free; needs recording as approved |
+| Hacker News (Algolia HN Search API, `search_by_date` with `created_at_i` filters) | All stories and Show HN posts in the window (title, URL, points, comment count, created time) plus per-day comment counts. No filtering at collection: the `min_comments` threshold is applied at clustering using comments received by `as_of`, and `min_points` only in live runs, since points are always today's total (ruling 2026-12-10). Live runs collect a trailing 2 days so late-posted stories are refreshed | Yes | Free; needs recording as approved |
 | GitHub (REST search API) | Repos created or pushed recently and their star counts; trending topics | Creation date yes. Star history isn't available retroactively, so in a backtest stars are counted as of the run date (a known limit) | Free; needs recording as approved |
 | Security advisories (GitHub Advisory Database, plus OSV for detail) | Advisories for the `pip` and `npm` ecosystems: ID (GHSA/CVE), package, affected range, fixed version, severity, published time | Yes | Free; needs recording as approved |
 | Web search (`common/search.py`: Claude web search now; Tavily or Parallel after approval) | Context for candidate topics (articles, announcements), and job-demand checks | Provider-dependent. Not yet confirmed for Tavily or Parallel. Claude web search has none, so in backtests the brief's search step is skipped | Claude: approved (needs extending to scout). Others pending |
@@ -134,7 +134,7 @@ Main tables:
 
 - `runs`: `run_id`, `as_of` (date the run pretends is "today"), `mode` (live or backtest), `started_at`, `finished_at`, `sources_done`.
 - `raw_items`: `source`, `external_id`, `url`, `title`, `text` (short excerpt), `created_at`, `metrics` (JSON: points, comments, stars), `fetched_at`, `run_id`.
-  - Unique on (`source`, `external_id`) and on normalized `url`.
+  - Unique on (`source`, `external_id`). `url_norm` is indexed but **not unique** (ruling 2026-12-10): each source's item is kept, so a link posted on HN and in an advisory counts toward both sources, and HN reposts keep their comments.
   - **No author usernames are stored.**
 - `topics`: `topic_id`, `name`, `canonical_name`, `aliases[]`, `kind` (`course` or `security`), `topic_type`, `description`, `first_seen`.
 - `item_topics`: `item_id`, `topic_id`.
@@ -148,7 +148,7 @@ Main tables:
 ### 6.4 Clustering and dedup (SKILLS-133088)
 
 Dedup works at three levels:
-1. **Items.** The same post from the same source is stored once (unique keys above). The same URL from two sources is one item that counts toward both sources' signals.
+1. **Items.** The same post from the same source is stored once (unique keys above). The same URL from two sources is stored once per source, and each counts toward its own source's signals. Before calling the LLM, an unassigned item whose `url_norm` matches an already-assigned item inherits that topic.
 2. **Topic names.**
    - New candidate names are normalized: lowercase, strip versions and punctuation, and map through the 518-entry canonical skill map in `skill-deduplication/changes_corrected.json`, copied into `config/skill_aliases.json`.
    - Then a fuzzy match (Levenshtein similarity ≥ 0.85, as in `skill-deduplication/course-browser.html`) picks the 20 closest known topics.
