@@ -43,19 +43,24 @@ def salt(monkeypatch):
     monkeypatch.setenv("AUTHOR_SALT", "test-salt")
 
 
-def test_fetch_stories_maps_fields_and_filters():
+def test_fetch_stories_keeps_every_story_and_maps_fields():
     client, requests = mock_client(lambda r: load("stories_page.json"))
 
-    items = hn.fetch_stories(client, DEC_10, DEC_11, min_points=20, min_comments=10)
+    items = {i.external_id: i for i in hn.fetch_stories(client, DEC_10, DEC_11)}
 
-    assert [i.external_id for i in items] == ["46225803"]
-    item = items[0]
+    # No points/comments filter at collection: 3-point, 0-comment 46225738 is kept too.
+    assert sorted(items) == sorted(h["objectID"] for h in load("stories_page.json")["hits"])
+    item = items["46225803"]
     assert item.source == "hn"
     assert item.title == "Nature's many attempts to evolve a Nostr"
     assert item.url == "https://newsletter.squishy.computer/p/natures-many-attempts-to-evolve-a"
     assert item.metrics == {"points": 204, "num_comments": 170}
     assert item.created_at == datetime(2025, 12, 10, 23, 54, 34, tzinfo=timezone.utc)
     assert item.author_hash is not None and item.author_hash != "fiatjaf"
+    assert items["46225738"].metrics == {"points": 3, "num_comments": 0}
+    ask = items["46225583"]  # Ask HN: no url, so the HN item URL; text cut to 500
+    assert ask.url == "https://news.ycombinator.com/item?id=46225583"
+    assert len(ask.text) == 500
 
     (request,) = requests
     assert request.url.path == "/api/v1/search_by_date"
@@ -63,18 +68,6 @@ def test_fetch_stories_maps_fields_and_filters():
     assert request.url.params["hitsPerPage"] == "1000"
     assert window(request) == (1765324800, 1765411200)
     assert "created_at_i%3E%3D1765324800" in str(request.url)  # Algolia rejects a raw ">"
-
-
-def test_fetch_stories_low_threshold_keeps_ask_hn_with_item_url_and_short_text():
-    client, _ = mock_client(lambda r: load("stories_page.json"))
-
-    items = {i.external_id: i for i in hn.fetch_stories(client, DEC_10, DEC_11, 5, 5)}
-
-    assert "46225738" not in items  # 3 points, 0 comments
-    assert "46225827" in items  # 10 points, 2 comments: kept on points
-    ask = items["46225583"]  # 2 points, 6 comments: kept on comments
-    assert ask.url == "https://news.ycombinator.com/item?id=46225583"
-    assert len(ask.text) == 500
 
 
 def test_fetch_splits_window_when_over_1000_hits():
@@ -92,7 +85,7 @@ def test_fetch_splits_window_when_over_1000_hits():
 
     client, requests = mock_client(respond)
     items = hn.fetch_stories(client, datetime.fromtimestamp(start, timezone.utc),
-                             datetime.fromtimestamp(end, timezone.utc), 0, 0)
+                             datetime.fromtimestamp(end, timezone.utc))
 
     assert [window(r) for r in requests] == [(start, end), (start, mid), (mid, end)]
     assert sorted(i.external_id for i in items) == sorted(h["objectID"] for h in hits)

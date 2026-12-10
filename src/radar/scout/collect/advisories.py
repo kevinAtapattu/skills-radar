@@ -50,7 +50,7 @@ def fetch(client: httpx.Client, since: datetime, until: datetime,
     """Advisories updated in [since, until) for each ecosystem and severity, following pagination.
 
     The API takes one ecosystem and one severity per query, so every pair is queried and
-    the results are deduplicated by GHSA ID.
+    the results are deduplicated by GHSA ID. Withdrawn advisories are skipped.
     """
     # GitHub's `a..b` range includes both ends, so stop one second before `until`.
     updated = f"{_utc(since)}..{_utc(until - timedelta(seconds=1))}"
@@ -63,6 +63,7 @@ def fetch(client: httpx.Client, since: datetime, until: datetime,
             response = client.get(url, params=params, headers=headers)
             response.raise_for_status()
             for adv in response.json():
-                advisories[adv["ghsa_id"]] = adv
+                if not adv.get("withdrawn_at"):  # withdrawing is an update, so it matches
+                    advisories[adv["ghsa_id"]] = adv
             url, params = response.links.get("next", {}).get("url"), None  # next URL has the params
     return [_to_item(adv) for adv in advisories.values()]

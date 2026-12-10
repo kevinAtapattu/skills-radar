@@ -2,6 +2,7 @@
 
 Fixtures were fetched on 2026-12-10 (see .superpowers/sdd/2026-12-10-topic-scout/fixtures/README.md).
 ghsa/no_fix.json is one advisory object taken from a recorded page.
+ghsa/withdrawn.json is page1.json with GHSA-3pfc-79r8-p8r7's withdrawn_at set by hand.
 """
 import json
 from datetime import date, datetime, timezone
@@ -101,6 +102,14 @@ def test_advisory_without_fix_is_kept_and_combinations_dedup(monkeypatch):
     assert [p["fixed_version"] for p in item.metrics["packages"]] == [None, None]
 
 
+def test_withdrawn_advisory_is_skipped():
+    client, _ = mock_client(lambda r: httpx.Response(200, json=load("ghsa/withdrawn.json")))
+
+    items = advisories.fetch(client, SINCE, UNTIL, ["pip"], ["high"])
+
+    assert sorted(i.external_id for i in items) == ["GHSA-8hwc-9vw4-p6q9", "GHSA-ccv3-xq4j-5gw7"]
+
+
 def test_collect_window_never_passes_as_of(db, monkeypatch):
     monkeypatch.chdir(REPO)  # collect reads config/sources.yaml
     as_of, days = date(2025, 12, 10), 2
@@ -119,7 +128,7 @@ def test_collect_window_never_passes_as_of(db, monkeypatch):
     client, requests = mock_client(respond)
     run_id = start_run(db, as_of, "live")
 
-    assert collect(db, run_id, "hn", as_of, client, days=days) == 1  # only 46225803 passes 20/10
+    assert collect(db, run_id, "hn", as_of, client, days=days) == 12  # every story, no filter
     assert collect(db, run_id, "ghsa", as_of, client, days=days) == 3
 
     for r in requests:
@@ -135,4 +144,4 @@ def test_collect_window_never_passes_as_of(db, monkeypatch):
         select r.external_id, a.day, a.comments
         from item_activity a join raw_items r using (item_id)""").fetchall()
     assert activity == [{"external_id": "46225803", "day": date(2025, 12, 10), "comments": 1}]
-    assert db.execute("select count(*) as n from raw_items").fetchone()["n"] == 4
+    assert db.execute("select count(*) as n from raw_items").fetchone()["n"] == 15

@@ -43,14 +43,14 @@ def _search(client: httpx.Client, tags: str, start: int, end: int) -> list[dict]
     return list({h["objectID"]: h for h in hits}.values())
 
 
-def fetch_stories(client: httpx.Client, start: datetime, end: datetime,
-                  min_points: int, min_comments: int) -> list[RawItem]:
-    """Stories created in [start, end) with `min_points` points or `min_comments` comments."""
+def fetch_stories(client: httpx.Client, start: datetime, end: datetime) -> list[RawItem]:
+    """Every story created in [start, end).
+
+    Nothing is filtered on points or comments here: those are the counts at fetch time,
+    which in a backtest are final (future) counts. The thresholds apply at clustering.
+    """
     items = []
     for hit in _search(client, "story", _epoch(start), _epoch(end)):
-        points, comments = hit.get("points") or 0, hit.get("num_comments") or 0
-        if points < min_points and comments < min_comments:
-            continue
         story_id = hit["objectID"]
         items.append(RawItem(
             source="hn",
@@ -59,7 +59,8 @@ def fetch_stories(client: httpx.Client, start: datetime, end: datetime,
             title=hit.get("title") or "",
             text=(hit.get("story_text") or "")[:TEXT_CHARS],
             created_at=datetime.fromtimestamp(hit["created_at_i"], timezone.utc),
-            metrics={"points": points, "num_comments": comments},
+            metrics={"points": hit.get("points") or 0,
+                     "num_comments": hit.get("num_comments") or 0},
             author_hash=author_hash("hn", hit.get("author")),
         ))
     return items

@@ -42,8 +42,7 @@ def collect(con, run_id: int, source: str, as_of: date,
     client = client or make_client()
     try:
         if source == "hn":
-            items = hn.fetch_stories(client, start, end,
-                                     settings["min_points"], settings["min_comments"])
+            items = hn.fetch_stories(client, start, end)
             activity = hn.fetch_comment_counts(client, start, end)
         else:
             items = advisories.fetch(client, start, end,

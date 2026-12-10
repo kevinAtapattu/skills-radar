@@ -30,18 +30,21 @@ def _item(source, external_id, url, points):
                    metrics={"points": points}, author_hash=None)
 
 
-def test_save_items_dedups_by_id_and_url(db):
+def test_save_items_dedups_by_id_not_url(db):
     run_id = start_run(db, date(2026, 12, 9), "live")
     counts = [
         save_items(db, run_id, [_item("hn", "1", "https://www.example.com/post/", 10)]),
         save_items(db, run_id, [_item("hn", "1", "https://www.example.com/post/", 25)]),
-        save_items(db, run_id, [_item("github", "acme/post", "https://example.com/post", 0)]),
     ]
-    assert counts == [1, 0, 0]
-    rows = db.execute("select source, url_norm, metrics from raw_items").fetchall()
-    assert len(rows) == 1
-    assert rows[0]["source"] == "hn"
-    assert rows[0]["url_norm"] == "https://example.com/post"
+    assert counts == [1, 0]
+    # The same URL from another source, or an HN repost, is its own row.
+    assert save_items(db, run_id, [_item("ghsa", "GHSA-x", "https://example.com/post", 0),
+                                   _item("hn", "2", "https://example.com/post", 3)]) == 2
+    rows = db.execute("select source, external_id, url_norm, metrics from raw_items"
+                      " order by item_id").fetchall()
+    assert [(r["source"], r["external_id"]) for r in rows] == [("hn", "1"), ("ghsa", "GHSA-x"),
+                                                              ("hn", "2")]
+    assert {r["url_norm"] for r in rows} == {"https://example.com/post"}
     assert rows[0]["metrics"]["points"] == 25
 
 

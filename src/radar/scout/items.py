@@ -43,16 +43,12 @@ def author_hash(source: str, author: str | None) -> str | None:
     return hashlib.sha256(f"{source}:{author}:{salt}".encode()).hexdigest()[:16]
 
 
-# The `where not exists` skips an item whose normalized URL is already stored under
-# another (source, external_id). `xmax = 0` is true only for a freshly inserted row.
+# `xmax = 0` is true only for a freshly inserted row, not for one updated on conflict.
 _INSERT_ITEM = """
 insert into raw_items (source, external_id, url, url_norm, title, text, created_at,
                        metrics, author_hash, run_id)
-select %(source)s, %(external_id)s, %(url)s, %(url_norm)s, %(title)s, %(text)s,
-       %(created_at)s, %(metrics)s, %(author_hash)s, %(run_id)s
-where not exists (select 1 from raw_items
-                  where url_norm = %(url_norm)s
-                    and (source, external_id) <> (%(source)s, %(external_id)s))
+values (%(source)s, %(external_id)s, %(url)s, %(url_norm)s, %(title)s, %(text)s,
+        %(created_at)s, %(metrics)s, %(author_hash)s, %(run_id)s)
 on conflict (source, external_id) do update set metrics = excluded.metrics
 returning (xmax = 0) as inserted
 """
@@ -62,7 +58,7 @@ def save_items(con, run_id: int, items: list[RawItem]) -> int:
     """Store `items` and return how many are new. Does not commit.
 
     An item already stored under the same (source, external_id) only has its metrics
-    updated. An item whose normalized URL is stored under another id is skipped.
+    updated. Items sharing a URL are kept as separate rows; `url_norm` is stored for lookups.
     """
     new = 0
     for item in items:
@@ -72,7 +68,7 @@ def save_items(con, run_id: int, items: list[RawItem]) -> int:
             "created_at": item.created_at, "metrics": Jsonb(item.metrics),
             "author_hash": item.author_hash, "run_id": run_id,
         }).fetchone()
-        new += bool(row and row["inserted"])
+        new += row["inserted"]
     return new
 
 
