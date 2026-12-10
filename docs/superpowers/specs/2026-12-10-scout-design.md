@@ -221,7 +221,7 @@ The formula therefore rewards urgency and hands-on relevance, and labels topic t
 
 ### 6.7 Security alerts (engineer audience)
 
-- **Keep an advisory if** its ecosystem is `pip` or `npm`, its severity is high or critical, it was published or updated since the last run, and it has a fixed version. Advisories mentioned in collected Hacker News or GitHub items are ranked first.
+- **Keep an advisory if** its ecosystem is `pip` or `npm`, its severity is high or critical, and it was published or updated since the last run. Advisories with no fix yet are sent too, marked "no fix yet" (ruling 2026-12-10), so engineers can mitigate. Advisories mentioned in collected Hacker News or GitHub items are ranked first.
 - **No LLM is involved.** The alert is a template: package, affected versions, fixed version, severity, a one-line summary from the advisory, and links (GHSA/CVE).
 - **Dedup is by advisory ID.** An advisory is sent again only if its severity rises or a fix appears where there was none.
 - **Sent once a day** to the security channel. Engineers don't approve anything; the alerts are information only.
