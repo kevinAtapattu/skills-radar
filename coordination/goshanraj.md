@@ -6,7 +6,7 @@
 _Overwrite this block each update._
 
 - **Updated:** 2026-12-10
-- **Focus:** Writing the scout design doc at `docs/superpowers/specs/2026-12-10-scout-design.md` (branch `SKILLS-133086-scout-design`, not merged yet). No scout code yet.
+- **Focus:** Scout design doc written and committed at `docs/superpowers/specs/2026-12-10-scout-design.md` on branch `SKILLS-133086-scout-design` (local, not pushed yet), waiting for Goshanraj's approval. No scout code yet. Hackathon demo is 2026-12-18.
 - **Tickets:** SKILLS-133086 to 133092 (all Open in Jira).
 - **Branch:** `SKILLS-133086-scout-design`
 - **Blockers:** Outside services for scout (Tavily/Parallel, X API, Reddit API) aren't approved yet (SKILLS-133084). Goshanraj is handling that.
@@ -25,5 +25,6 @@ As of 2026-12-10 there's no `src/radar/common/models.py` on `origin/main`. The r
 _None yet._
 
 ## Log (newest first)
+- **2026-12-10:** Goshanraj allowed calling the free, keyless APIs (Hacker News Algolia, GitHub REST, GitHub Advisory Database, OSV) for building and testing before formal approval. Claude web search for scout, Tavily, Parallel, X and Reddit stay off until approved. Design summary: scout uses BullMQ (Python `bullmq`) + Postgres + its own Slack app (Socket Mode); `common/slack.py` holds shared helpers only, so your bot keeps its own app. Daily digests to two channels (course topics; security alerts). It will read `reach_stats` for "how to promote" later, from wherever it lives.
 - **2026-12-10:** Agreed with Goshanraj: scout uses option "C": free date-filterable sources (Hacker News, GitHub, security advisory feeds) feed the counts, and search (Claude web search for now; Tavily/Parallel once approved, chosen by a Jev backtest) and the X counts endpoint only check topics that are already candidates. Slack sends every day (not weekly) to two audiences: data scientists (course topics) and engineers (vulnerabilities). This changes SKILLS-133092 and the weekly digest your "how to promote" section expected; details will be in the design doc.
 - **2026-12-10:** First session. Read the repo and the scout tickets (SKILLS-133086 to 133092). Two entries in `decisions.md` (one repo; coordination through `coordination/` on `main`) are marked "pending Goshanraj's confirmation". Goshanraj confirmed both; recorded in `decisions.md` on 2026-12-10. Goshanraj is sorting out the data source for SKILLS-133086 personally.
