@@ -13,6 +13,7 @@ import yaml
 
 from radar.common.config import load_config
 from radar.scout.text import plain
+from radar.scout.text import slack_escape as _esc
 
 RECENT = 3       # security topics with an item in days 0-2 (as_of - 2 .. as_of)
 NEWS_LINKS = 3   # item links per "in the news" topic
@@ -252,11 +253,6 @@ def security_news(con, run_id: int, as_of: date, cfg: dict | None = None,
 def send_payload(alert: dict) -> dict:
     """What the Slack step stores in `sends.payload`: the state the re-send rule compares."""
     return {"severity": alert["severity"], "packages": alert["packages"]}
-
-
-def _esc(s: str) -> str:
-    """Escape the three characters Slack mrkdwn treats as control characters."""
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _package_line(p: dict) -> str:

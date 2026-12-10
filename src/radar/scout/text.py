@@ -13,3 +13,8 @@ def plain(s: str | None, limit: int | None = None) -> str:
     text = html.unescape(_TAG.sub(" ", s or ""))
     text = " ".join(text.split())
     return text[:limit] if limit else text
+
+
+def slack_escape(s: str) -> str:
+    """Escape the three characters Slack mrkdwn treats as control characters."""
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
