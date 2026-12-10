@@ -136,12 +136,12 @@ Main tables:
 - `raw_items`: `source`, `external_id`, `url`, `title`, `text` (short excerpt), `created_at`, `metrics` (JSON: points, comments, stars), `fetched_at`, `run_id`.
   - Unique on (`source`, `external_id`) and on normalized `url`.
   - **No author usernames are stored.**
-- `topics`: `topic_id`, `name`, `canonical_name`, `aliases[]`, `kind` (`course` or `security`), `description`, `first_seen`.
+- `topics`: `topic_id`, `name`, `canonical_name`, `aliases[]`, `kind` (`course` or `security`), `topic_type`, `description`, `first_seen`.
 - `item_topics`: `item_id`, `topic_id`.
 - `topic_signals`: `topic_id`, `date`, `source`, `mentions`, `engagement`.
 - `topic_scores`: `run_id`, `topic_id`, `growth`, `newness`, `demand`, `catalog_gap`, `coverage` (`covered`, `partial` or `none`, plus matching catalog items), `score`, `breakdown` (JSON).
 - `briefs`: `brief_id`, `topic_id`, `run_id`, `kind` (`brief` or `deep_dive`), `body`, `prompt` (prompt file stem, as `reach/tag.py` does), `created_at`.
-- `sends`: `topic_id` (or `advisory_id`), `brief_id`, `channel`, `slack_ts`, `score_at_send`, `mentions_at_send`, `sent_at`, `status` (`pending`, `approved` or `rejected`), `decided_at`. The deciding user is stored as a Slack user ID only.
+- `sends`: `topic_id` (or `advisory_id`), `brief_id`, `channel`, `slack_ts`, `score_at_send`, `mentions_at_send`, `sent_at`, `status` (`pending`, `approved`, `rejected`, `too_early` or `already_covered`), `decided_at`. The deciding user is stored as a Slack user ID only.
 
 **Backtest rule:** every query reads only rows with `created_at <= as_of`. A backtest writes to its own schema or database, so it never touches live data.
 
@@ -152,22 +152,61 @@ Dedup works at three levels:
 2. **Topic names.**
    - New candidate names are normalized: lowercase, strip versions and punctuation, and map through the 518-entry canonical skill map in `skill-deduplication/changes_corrected.json`, copied into `config/skill_aliases.json`.
    - Then a fuzzy match (Levenshtein similarity ≥ 0.85, as in `skill-deduplication/course-browser.html`) picks the 20 closest known topics.
-3. **Topic meaning.** Claude gets a batch of new items (title + excerpt, about 100 per call) and, for each, the shortlisted known topics. It must either reuse an existing `topic_id`, create a new topic (name, one-line description, `kind`), or mark the item "not tech" so it's dropped. It returns JSON via `ask_json`; the prompt lives at `prompts/cluster_v1.md`. "Jev decision model" and "TypeSafe Jev" end up as one topic, with the second name added to `aliases`.
+3. **Topic meaning.** Claude gets a batch of new items (title + excerpt, about 100 per call) and, for each, the shortlisted known topics. It must either reuse an existing `topic_id`, create a new topic (name, one-line description, `kind`, and topic type: `framework_tool`, `technique`, `model_release`, `concept` or `news`; see §6.5), or mark the item "not tech" so it's dropped. It returns JSON via `ask_json`; the prompt lives at `prompts/cluster_v1.md`. "Jev decision model" and "TypeSafe Jev" end up as one topic, with the second name added to `aliases`.
 
 If the topic list grows past about 500 and the fuzzy shortlist misses meaning-level matches, add a small local embedding model to build the shortlist. It runs on our own machine, so it needs no new service approval. It isn't needed for the first version.
 
 ### 6.5 Scoring (SKILLS-133089)
 
-Plain arithmetic. Weights and windows go in `config/scoring.yaml`. Each component is scaled to 0–1 with **fixed caps** (Claude's call), not relative to that day's candidates, so scores mean the same thing on every day. Each component is stored in `breakdown`.
+Revised on 2026-12-10 after two research passes (outside trend-detection methods, plus our own catalog and enrollment history). Plain arithmetic: every number is shown in the digest and stored in `topic_scores.breakdown`. Weights, caps and windows go in `config/scoring.yaml`.
 
-- **growth:** mentions in the last 3 days vs a 14-day baseline before that, per source, as a smoothed ratio `(recent + 1) / (baseline_scaled + 1)`. It's scaled as `min(log2(ratio) / 3, 1)`, so 8× or more growth = 1.0 and no growth = 0. Averaged over the sources that saw the topic, with a bonus when 2 or more independent sources agree.
-  - **Mentions** = items plus comments. Hacker News comments count on their own timestamps (Algolia indexes them with `created_at_i`).
-  - **Engagement** (points, stars) is only a tie-breaker in live runs, and isn't used in backtests. Algolia and GitHub return today's final numbers, which would leak the future (Claude's call).
-- **newness:** `exp(-days_since_first_seen / 14)`. A topic first seen today scores 1.0.
-- **demand:** employer-demand count from the job-postings source, scaled. If there's no job source yet, it's left out and the remaining weights are rescaled. The breakdown shows "no data".
-- **catalog_gap:** `none` = 1.0, `partial` = 0.5, `covered` = 0.0 (§6.6).
-- **score:** weighted sum. Starting weights: growth 0.45, newness 0.2, demand 0.15, catalog_gap 0.2. The Jev backtest is what tunes them.
-- **Minimum evidence:** a topic needs at least 3 items in the last 3 days to be scored. This keeps one-off posts out.
+**Nothing is filtered out by the score (Goshanraj, 2026-12-10).** Every new tech topic reaches the data scientists with its score and labels, and they decide. The score only sets the order. The only items dropped before scoring are non-tech items (clustering, §6.4) and `security` topics, which go to the security digest.
+
+**What "good" means for us.** From `skill-deduplication/catalog_skills_network_2026-04-02.csv` (cumulative enrollments and first-release dates for 1,369 items):
+- Hyped topics that paid off were **things learners build with** and that lasted months: RAG (Coursera course 42k enrollments), LangGraph / agentic AI (82 items; Coursera 37k), CrewAI (3.3k on one guided project).
+- Being early on **model releases and buzzwords** did not pay off. DeepSeek guided projects launched within weeks and got 71–248 enrollments each; vibe coding got 57–133.
+- **MCP** was the right kind of topic, but our first item came about a year after the hype began (2024-11 → 2025-11). This is the miss the scout exists to prevent.
+
+The formula therefore rewards urgency and hands-on relevance, and labels topic type. It still sends model releases, ranked by score, as the user decided.
+
+**Inputs, per topic, as of `as_of`:**
+- `r` = items + Hacker News comments in days 0–2 (each counted on its own timestamp)
+- `λ` = daily baseline = (count over days 3–30) / 28
+- `daily[d]` = count on each of the last 7 days
+- `sources` = distinct sources that saw the topic in the last 3 days (an HN thread plus GitHub star growth within 48h counts as two)
+- `authors` = distinct authors in the last 3 days, counted without storing usernames (hash them in memory)
+- `prior_year` = Hacker News mentions of the topic's name and aliases in the 365 days before the topic was first seen (one Algolia query)
+
+**Urgency U (0–1).**
+- `g = clip(log2((r/3 + 0.5) / (λ + 0.5)) / 4, 0, 1)`: per-day rate vs baseline; 16× or more = 1.0.
+- `p = (days in last 7 with daily[d] > λ + 1) / 7`: a lasting rise, not a one-day spike.
+- `b = min(sources − 1, 2) / 2`: whether sources agree.
+- `U = 0.5·g + 0.3·p + 0.2·b`.
+- A **significance check** `z = (r − 3λ) / sqrt(3λ + 1)` is stored and shown. If `z < 3`, the topic gets the label *noise?*. This is a Poisson-style test with a +1 floor, so 4 items on a zero baseline still passes (z = 4).
+
+**Newness N (0–1).** `N = exp(−prior_year / 50)`. This uses a year of Hacker News history, not our own first-seen date, so perennial topics ("Python", "Kubernetes") never look new however fast they spike.
+
+**Relevance R (0–1).**
+- `teachable` = share met of: official docs or repo with install steps; a pip or npm package; free tier or open licence. Checked from collected items and GitHub metadata.
+- `learn_intent = min(3 × share of items whose titles read as tutorials, i.e. "how to", "tutorial", "getting started", "Show HN", "example", 1)`
+- `gap`: catalog coverage none = 1.0, partial = 0.5, covered = 0.1. Covered topics still appear, ranked low and labelled.
+- `demand`: job-posting signal, only a small boost; 0 when unknown. It never penalises, because job postings lag social buzz by months.
+- `R = 0.35·teachable + 0.25·learn_intent + 0.25·gap + 0.15·demand`
+
+**Topic type T.** Clustering labels each topic `framework_tool`, `technique`, `model_release`, `concept` or `news`. That label is LLM output; the weight is plain config, set from our enrollment history above. Starting values: framework_tool 1.0, technique 0.9, concept 0.7, model_release 0.6, news 0.4. These change the order, never whether a topic is shown.
+
+**Priority** `= N × U × R × T`, shown with each part. Multiplying means a topic must be new, rising and relevant at the same time to rank high.
+
+**Labels shown with every topic:**
+- stage, one of:
+  - *too early*: one source, no docs, fewer than 3 authors
+  - *sweet spot*: 2 or more sources, docs exist, elevated on at least 4 of the last 7 days, not covered
+  - *saturated*: 7-day rate below its 28-day peak
+- *already covered* (with the catalog items)
+- *noise?* (z < 3)
+- the topic type
+
+**Minimum evidence to be listed:** 2 items from at least 2 authors. That's the floor below which a "topic" is just one post.
 
 ### 6.6 Catalog coverage (SKILLS-133090)
 
@@ -194,7 +233,7 @@ Plain arithmetic. Weights and windows go in `config/scoring.yaml`. Each componen
 
 ### 6.8 Briefs (SKILLS-133091)
 
-Briefs are written for the top topics that pass the resend rule (§6.9), at most 5 per day (`config/scoring.yaml`). Claude writes each one from the topic's stored items, plus web-search context in live runs only. Prompt: `prompts/brief_v1.md`. Each brief has:
+Full briefs are written for the 5 highest-priority new topics each day (`briefs_per_day` in `config/scoring.yaml`). Every other new topic is still listed in the digest (§6.10) with a **Write brief** button that queues a brief on demand (Claude's call, to keep Slack readable while leaving nothing out). Claude writes each one from the topic's stored items, plus web-search context in live runs only. Prompt: `prompts/brief_v1.md`. Each brief has:
 - **why it's rising:** 2–3 bullets that each link a source item
 - **who would learn it:** target learners and the jobs they hold
 - **suggested lab outline:** 4–6 steps
@@ -206,7 +245,7 @@ Briefs are written for the top topics that pass the resend rule (§6.9), at most
 
 ### 6.9 Resend rule
 
-A course topic is briefed only if:
+A course topic is listed in the digest only if:
 - it has never been sent, or
 - its 3-day mention count is at least 2× what it was when last sent (`mentions_at_send`, stored in `sends`), and it wasn't sent in the last 3 days.
 
@@ -219,7 +258,11 @@ This holds whether the last brief was approved, rejected or ignored. A re-sent b
 - **Bolt for Python in Socket Mode.** Socket Mode needs no public URL, so it works with docker-compose on one machine.
 - **The scout gets its own Slack app** (Claude's call). In Socket Mode, Slack spreads one app's events across every open connection, so if the scout and reach shared an app, each process would receive the other's button clicks. `common/slack.py` holds shared helpers only (client setup, message formatting). Each agent runs its own app and listener. The Approve/Reject handlers run in the `scout-worker` container.
 - **Two channels,** set in `config/sources.yaml`: one for course topics (data scientists) and one for security (engineers).
-- **The course digest is sent once a day:** one parent message ("N rising topics today"), then one threaded message per brief with **Approve** / **Reject** buttons. If nothing passes, nothing is posted.
+- **The course digest is sent once a day:**
+  - One parent message with **every** new or re-sent topic that day, ranked by priority. Each is one line: name, priority, U/N/R/T, stage and labels.
+  - The top 5 each get a threaded full brief.
+  - Every topic has buttons: **Approve**, **Reject**, **Too early**, **Already covered**. Topics without a brief also get **Write brief**.
+  - Each button click is stored in `sends` as a label for tuning (§7). If there are no new topics, nothing is posted.
 - **The security digest is sent once a day:** one message listing the day's alerts, or nothing.
 - **Follow `wiki/docs/team/privacy/slack-app-privacy.md`.**
 - **This changes the plan:** CLAUDE.md and SKILLS-133092 say "weekly". Goshanraj decided on daily (2026-12-10) to get on trends first. Kevin has been told. CLAUDE.md, the Jira ticket and `decisions.md` need updating.
@@ -248,19 +291,42 @@ tests/fixtures/     fake raw items, topics and advisories
 
 ## 7. Backtest and proof (SKILLS-133098 to 133102)
 
-- **Command:** `radar scout backtest --from 2026-09-08 --to 2026-09-22`. It runs `pipeline.run(as_of=d)` for each day `d`, in a separate database or schema.
+**Replay.**
+- **Command:** `radar scout backtest --from DATE --to DATE`. It runs `pipeline.run(as_of=d)` for each day `d`, in a separate database or schema.
+- **Backfill first.** The baseline window (30 days) and newness (365 days of Hacker News history) need data before the first replay day. Collect the previous 30 days into `raw_items` and cluster and count them without scoring. `prior_year` comes from a single Algolia count query per topic.
 - **No future data:**
-  - Collectors pass `before = as_of` to every source.
+  - Collectors pass `before = as_of`.
+  - Only counts are used: no points or stars, since those are today's totals.
+  - Catalog coverage counts only items whose `inserted_at ≤ as_of`.
   - Web search is skipped unless the provider can filter by date.
-  - X counts are used only if past counts are available.
-  - Briefs aren't judged in the backtest, only the ranking.
-- **The model's own knowledge isn't a leak:** Claude Opus 5.5's training ends June 2026, before Jev.
-- **Backfill first** (Claude's call). The 14-day baseline and `first_seen` need history, or every topic looks new on day one. Before the first day of a backtest or the first live run, collect the previous 28 days into `raw_items`, then cluster and count them without scoring. For the Jev window that means from 2026-08-11. For the live post-quantum check, it means the 28 days before the build day.
-- **Pass:**
-  - Jev ranks in the top 5 course topics on at least one day from 2026-09-15 to 2026-09-19.
-  - A live run on the build day has post-quantum cryptography in the top 10.
-- **Report:** the daily top 10 with score breakdowns, saved under `backtest/` (raw data stays in `data/`).
-- **Search provider bake-off:** once Tavily and Parallel are approved, rerun the backtest with each as the search provider and keep the one that ranks Jev earliest with the least noise.
+  - Claude Opus 5.5's training ends June 2026, so Jev isn't in its knowledge. For 2024–25 topics the model *does* know the outcome, so backtests of those score topics from **keyword lists**, without LLM clustering. Clustering is tested separately on fixtures.
+
+**Test set** (`backtest/topics.yaml`; every date checked before use):
+- **Positives, from our own catalog (topics that paid off):** RAG, LangGraph / agentic AI, CrewAI, LLM fine-tuning, MCP (hype 2024-11-25; our first item 2025-11-10).
+  - Outside positives: A2A (2025-04-09), OpenAI Agents SDK (2025-03-11), GraphRAG (2024-07-02), NIST post-quantum standards (2024-08-13), uv, Claude Code.
+  - Jev (early access 2026-09-15).
+- **Weak for us:** DeepSeek R1 (2025-01-20; our projects got 71–248 enrollments), vibe coding (2025-02-02).
+- **Decoys that spiked and died:** Reflection 70B (2024-09-05), Rabbit R1 (2024-01-09), CrowdStrike outage (2024-07-19), xz backdoor (2024-03-29; news, not a course).
+- **Perennial topics that must never look new:** Python, Kubernetes, ChatGPT, JavaScript, Docker.
+- **"Mainstream date"** per topic: the first day Wikipedia page views pass 5× their prior median (Wikimedia REST API, free and keyless; treated as covered by the testing exception in §3).
+
+**Metrics, per formula version.** Compare four versions: raw volume, the original draft, ratio only, and §6.5.
+- **recall@5:** share of positives that reach the top 5 on some day before their mainstream date
+- **lead time:** days between first top-5 appearance and the mainstream date, and between first top-5 appearance and *our* first catalog item (for MCP this should be about 11 months)
+- **decoy rate:** days decoys spend in the top 5
+- **perennial rate:** must be 0
+- **weak-topic position:** DeepSeek and vibe coding should be listed but rank below the positives
+
+**Pass bar to start with:** recall@5 ≥ 60%; median lead ≥ 14 days before mainstream; perennial topics never in the top 5; each decoy in the top 5 for ≤ 2 days; Jev in the top 5 between 2026-09-15 and 2026-09-19; post-quantum cryptography in the top 10 on a live run.
+
+**Tuning.**
+- Caps, the significance check and the persistence threshold are tuned on the backtest only, then frozen.
+- After launch, button clicks (approve, reject, too early, already covered) are labels. After about 50, a logistic regression on the stored components *suggests* new weights; a person reviews them and edits `config/scoring.yaml`.
+- Later (needs Curator credentials): compare 90-day enrollments of courses built from scout briefs with the median for the same platform and type, via `GET /api/v2/metrics`.
+
+**Report:** daily top 10 with breakdowns, plus the metrics table, saved under `backtest/`. Raw data stays in `data/`.
+
+**Search provider bake-off:** once Tavily and Parallel are approved, rerun with each and keep the one that gives the best lead time on the positives with the fewest decoys.
 
 ## 8. Configuration and secrets
 
@@ -308,6 +374,32 @@ All are listed in `.env.example`. Locally they're in `.env`, which is gitignored
    - the Tavily vs Parallel bake-off
    - "how to promote" from `reach_stats`
 3. **Later:** Helm chart and cluster deploy.
+
+### How the work ships: stacked PRs (Goshanraj, 2026-12-10)
+
+One PR per part of this design. Each PR's base is the branch of the PR before it, so each can be reviewed on its own and merged in order.
+- **Titles** name the subject (`feat(scout): dedup and topic clustering`), never a phase or step number.
+- **Stack position** goes in the description ("Stack: 3 of 11, builds on #N").
+- **Branch names** follow CLAUDE.md.
+
+Order, bottom of the stack first:
+
+| PR title (subject) | Branch | Design § | Ticket |
+|---|---|---|---|
+| docs(scout): topic scout design | `SKILLS-133086-scout-design` | all | 133086 |
+| feat(common): postgres connection and scout tables | `SKILLS-133086-scout-db` | 6.3 | 133086 |
+| feat(scout): hacker news and advisory collectors | `SKILLS-133086-collectors` | 5, 6.1 | 133086 |
+| feat(scout): dedup and topic clustering | `SKILLS-133088-dedup-clustering` | 6.4 | 133088 |
+| feat(scout): topic signals and scoring | `SKILLS-133089-scoring` | 6.5 | 133089 |
+| feat(scout): backtest replay | `SKILLS-133098-backtest` | 7 | 133098 |
+| feat(scout): catalog coverage check | `SKILLS-133090-catalog` | 6.6 | 133090 |
+| feat(scout): security alerts | `SKILLS-133086-security-alerts` | 6.7 | 133086 |
+| feat(scout): topic briefs and deep dives | `SKILLS-133091-briefs` | 6.8 | 133091 |
+| feat(scout): slack digests and approvals | `SKILLS-133092-slack` | 6.9, 6.10 | 133092 |
+| feat(scout): bullmq workers and docker-compose | `SKILLS-133086-queues` | 6.1, 6.2 | 133086 |
+| feat(scout): github collector | `SKILLS-133086-github` | 5 | 133086 |
+
+The schedule above still applies. If time runs short, the top PRs of the stack are the ones cut.
 
 ## 11. Open items
 
