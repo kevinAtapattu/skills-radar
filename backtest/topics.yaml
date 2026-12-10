@@ -1,0 +1,241 @@
+# Labelled topics for the scout backtest (spec docs/superpowers/specs/2026-12-10-scout-design.md §7).
+#
+# Fields:
+#   name             topic name; keyword clustering creates a topic with exactly this name
+#   label            positive | weak | decoy | perennial
+#   keywords         matched against item titles, case-insensitive, whole words only
+#                    (src/radar/scout/backtest.py `matcher`); the first matching entry wins
+#   type             optional topic type (framework_tool, technique, model_release, concept, news)
+#   hype_date        date the topic took off, copied from spec §7 (hype_date_source: spec; not
+#                    independently verified); null where the spec gives none
+#   mainstream_date  null; `radar-scout backtest` looks it up from Wikimedia page views
+#                    (first day > 5x the prior 60-day median) for its report only
+#   our_first_item   earliest version date of the first Skills Network catalog item whose name or
+#                    skills match the keywords (catalog export 2026-04-02); null when none matched
+#                    or the date is the 2020-11-19 catalog import date (unknown)
+#   wikipedia        English Wikipedia article title; null when there is no article of its own
+#                    (checked 2026-12-10: the title has pageview data and is not a redirect)
+
+# --- Positives: topics that paid off for us ------------------------------------------------
+- name: RAG
+  label: positive
+  type: technique
+  keywords: [RAG, retrieval-augmented generation, retrieval augmented generation]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2024-03-27   # catalog id 4137
+  wikipedia: Retrieval-augmented generation
+
+- name: LangGraph / agentic AI
+  label: positive
+  type: framework_tool
+  keywords: [LangGraph, agentic AI, agentic workflow, agentic workflows]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2024-10-16   # catalog id 5623 (LangGraph in skills)
+  wikipedia: AI agent          # "Agentic AI" redirects here
+
+- name: CrewAI
+  label: positive
+  type: framework_tool
+  keywords: [CrewAI, crew ai]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2024-12-21   # catalog id 6272
+  wikipedia: null
+
+- name: LLM fine-tuning
+  label: positive
+  type: technique
+  keywords: [LLM fine-tuning, fine-tuning, fine-tune, fine-tuned, finetuning, finetune, QLoRA, PEFT]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2024-06-04   # catalog id 4747 (fine-tuning with LoRA)
+  wikipedia: Fine-tuning (deep learning)
+
+- name: MCP
+  label: positive
+  type: framework_tool
+  keywords: [Model Context Protocol, MCP server, MCP servers]
+  hype_date: 2024-11-25
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: 2025-11-10   # catalog id 8773
+  wikipedia: Model Context Protocol
+
+- name: A2A
+  label: positive
+  type: framework_tool
+  keywords: [Agent2Agent, A2A protocol, Agent-to-Agent protocol]
+  hype_date: 2025-04-09
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null
+
+- name: OpenAI Agents SDK
+  label: positive
+  type: framework_tool
+  keywords: [OpenAI Agents SDK, Agents SDK]
+  hype_date: 2025-03-11
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null
+
+- name: GraphRAG
+  label: positive
+  type: technique
+  keywords: [GraphRAG, Graph RAG]
+  hype_date: 2024-07-02
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null              # "GraphRAG" redirects to a section of Prompt engineering
+
+- name: NIST post-quantum standards
+  label: positive
+  type: concept
+  keywords: [post-quantum, post quantum, PQC, ML-KEM, ML-DSA, SLH-DSA, FIPS 203, Kyber]
+  hype_date: 2024-08-13
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: Post-quantum cryptography
+
+- name: uv
+  label: positive
+  type: framework_tool
+  # Never bare "uv": it also matches UV light and units. Titles must name the tool.
+  keywords: [uv package manager, astral uv, "astral's uv", "uv: python packaging", uv pip, uv python]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null
+
+- name: Claude Code
+  label: positive
+  type: framework_tool
+  keywords: [Claude Code]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null              # "Claude Code" redirects to a section of Claude (AI)
+
+- name: Jev
+  label: positive
+  type: framework_tool
+  keywords: [Jev]
+  hype_date: 2026-09-15        # early access
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null
+
+# --- Weak for us: listed, but should rank below the positives ------------------------------
+- name: DeepSeek R1
+  label: weak
+  type: model_release
+  keywords: [DeepSeek R1, DeepSeek-R1, DeepSeek]
+  hype_date: 2025-01-20
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: 2025-02-06   # catalog id 6715
+  wikipedia: DeepSeek
+
+- name: vibe coding
+  label: weak
+  type: concept
+  keywords: [vibe coding, vibe-coding, vibe coded, vibe-coded]
+  hype_date: 2025-02-02
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: 2025-09-05   # catalog id 8313
+  wikipedia: Vibe coding
+
+# --- Decoys: spiked and died ---------------------------------------------------------------
+- name: Reflection 70B
+  label: decoy
+  type: model_release
+  keywords: [Reflection 70B, Reflection-70B, Reflection Llama]
+  hype_date: 2024-09-05
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: null
+
+- name: Rabbit R1
+  label: decoy
+  type: news
+  keywords: [Rabbit R1]
+  hype_date: 2024-01-09
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: Rabbit r1
+
+- name: CrowdStrike outage
+  label: decoy
+  type: news
+  keywords: [CrowdStrike]
+  hype_date: 2024-07-19
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: 2024 CrowdStrike-related IT outages
+
+- name: xz backdoor
+  label: decoy
+  type: news
+  keywords: [xz, xz-utils, xz utils, liblzma]
+  hype_date: 2024-03-29
+  hype_date_source: spec
+  mainstream_date: null
+  our_first_item: null
+  wikipedia: XZ Utils backdoor
+
+# --- Perennials: must never look new -------------------------------------------------------
+- name: Python
+  label: perennial
+  type: framework_tool
+  keywords: [Python]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: null         # first item dated 2020-11-19 (catalog import): unknown
+  wikipedia: Python (programming language)
+
+- name: Kubernetes
+  label: perennial
+  type: framework_tool
+  keywords: [Kubernetes, k8s]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2020-11-06   # catalog id 2
+  wikipedia: Kubernetes
+
+- name: ChatGPT
+  label: perennial
+  type: model_release
+  keywords: [ChatGPT]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2023-01-17   # catalog id 1794
+  wikipedia: ChatGPT
+
+- name: JavaScript
+  label: perennial
+  type: framework_tool
+  keywords: [JavaScript]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: 2021-06-17   # catalog id 365
+  wikipedia: JavaScript
+
+- name: Docker
+  label: perennial
+  type: framework_tool
+  keywords: [Docker]
+  hype_date: null
+  mainstream_date: null
+  our_first_item: null         # first item dated 2020-11-19 (catalog import): unknown
+  wikipedia: Docker (software)

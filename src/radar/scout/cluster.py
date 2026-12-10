@@ -100,6 +100,21 @@ def _assign(con, item_id: int, topic_id: int | None) -> None:
                 " on conflict (item_id) do nothing", (item_id, topic_id))
 
 
+def candidates(con, run_id: int, as_of: date) -> list[dict]:
+    """Unassigned HN items created by `as_of` that meet the config/sources.yaml thresholds.
+
+    Comments count up to `as_of`; points count only in live runs (they are today's totals).
+    Rows have `item_id`, `title` and `text`, oldest first.
+    """
+    end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
+    mode = con.execute("select mode from runs where run_id = %s", (run_id,)).fetchone()["mode"]
+    hn = load_config("sources")["hn"]
+    return con.execute(_CANDIDATES, {
+        "end": end, "as_of": as_of, "live": mode == "live",
+        "min_comments": hn["min_comments"], "min_points": hn["min_points"],
+    }).fetchall()
+
+
 def cluster(con, run_id: int, as_of: date, prior_fn: Callable[[list[str], date], int],
             batch_size: int = 100) -> dict:
     """Assign this run's candidate items to topics, creating topics as needed.
@@ -113,18 +128,13 @@ def cluster(con, run_id: int, as_of: date, prior_fn: Callable[[list[str], date],
     offered again next run).
     """
     end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
-    mode = con.execute("select mode from runs where run_id = %s", (run_id,)).fetchone()["mode"]
-    hn = load_config("sources")["hn"]
-    candidates = con.execute(_CANDIDATES, {
-        "end": end, "as_of": as_of, "live": mode == "live",
-        "min_comments": hn["min_comments"], "min_points": hn["min_points"],
-    }).fetchall()
+    found = candidates(con, run_id, as_of)
 
     inherited = {r["item_id"] for r in con.execute(
-        _INHERIT, {"end": end, "ids": [c["item_id"] for c in candidates]})}
+        _INHERIT, {"end": end, "ids": [c["item_id"] for c in found]})}
     con.commit()
     counts = {"assigned": len(inherited), "created": 0, "dropped": 0, "unassigned": 0}
-    todo = [c for c in candidates if c["item_id"] not in inherited]
+    todo = [c for c in found if c["item_id"] not in inherited]
 
     system = PROMPT_FILE.read_text()
     priors: dict[str, int] = {}  # one prior_fn call per new name, however many items share it
