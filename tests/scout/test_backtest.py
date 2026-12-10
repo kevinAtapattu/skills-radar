@@ -52,7 +52,7 @@ def test_keyword_cluster_matches_word_boundaries(db):
     run_id = start_run(db, AS_OF, "backtest")
     ids = {
         "uv": _story(db, run_id, "1", "Why uv is so fast"),
-        "UV": _story(db, run_id, "2", "UV: an extremely fast Python package manager"),
+        "UV": _story(db, run_id, "2", "UV: an extremely fast package manager"),
         "uvicorn": _story(db, run_id, "3", "uvicorn 1.0 released"),
         "mcp": _story(db, run_id, "4", "Introducing the Model Context Protocol"),
         "mcp server": _story(db, run_id, "5", "I built an mcp server for my fridge"),
@@ -70,7 +70,7 @@ def test_keyword_cluster_matches_word_boundaries(db):
 
     assert {k: _topic_of(db, v) for k, v in ids.items()} == {
         "uv": "uv",
-        "UV": "uv",          # case-insensitive; the first matching entry wins over Python
+        "UV": "uv",          # case-insensitive
         "uvicorn": None,     # word boundary: "uv" is not in "uvicorn"; recorded as no topic
         "mcp": "MCP",
         "mcp server": "MCP",
@@ -82,48 +82,120 @@ def test_keyword_cluster_matches_word_boundaries(db):
     assert topics["uv"]["kind"] == "course" and topics["uv"]["topic_type"] == "framework_tool"
     assert topics["MCP"]["topic_type"] is None
     assert topics["uv"]["prior_year_mentions"] == 3 and topics["uv"]["first_seen"] == AS_OF
-    assert sorted(priors) == [(["Model Context Protocol", "MCP server"], AS_OF), (["uv"], AS_OF)]
+    # One prior count per keyword (the topic keeps the largest).
+    assert sorted(priors) == [(["MCP server"], AS_OF), (["Model Context Protocol"], AS_OF),
+                              (["uv"], AS_OF)]
 
     # A later day reuses the topics and only takes new candidates.
     later = _story(db, run_id, "8", "uv 0.5 is out", day=AS_OF + timedelta(days=1))
     db.commit()
     out = backtest.keyword_cluster(db, run_id, AS_OF + timedelta(days=1), ENTRIES, prior_fn)
     assert out == {"assigned": 1, "created": 0, "dropped": 0, "unassigned": 0}
-    assert _topic_of(db, later) == "uv" and len(priors) == 2
+    assert _topic_of(db, later) == "uv" and len(priors) == 3
+
+
+def test_keyword_cluster_prefers_the_longest_keyword_with_the_real_topics(db):
+    """No shadowing: the most specific keyword wins, whatever the yaml order."""
+    topics = backtest.load_topics(REPO / "backtest" / "topics.yaml")
+    run_id = start_run(db, AS_OF, "backtest")
+    titles = {
+        "vibe coding with Claude Code": "vibe coding",  # tie on length: non-positive first
+        "Graph RAG with Neo4j": "GraphRAG",
+        "uv: Unified Python packaging": "uv",
+        "Claude Code is now generally available": "Claude Code",
+        "Python 3.13 released": "Python",
+    }
+    ids = {t: _story(db, run_id, str(i), t) for i, t in enumerate(titles)}
+    db.commit()
+
+    backtest.keyword_cluster(db, run_id, AS_OF, topics, lambda terms, before: 0)
+
+    assert {t: _topic_of(db, i) for t, i in ids.items()} == titles
+
+
+def test_keyword_prior_is_the_max_over_keywords_not_the_sum(db):
+    run_id = start_run(db, AS_OF, "backtest")
+    _story(db, run_id, "1", "Model Context Protocol servers everywhere")
+    db.commit()
+    counts = {"Model Context Protocol": 40, "MCP server": 25}
+
+    backtest.keyword_cluster(db, run_id, AS_OF, ENTRIES[1:2],
+                             lambda terms, before: sum(counts[t] for t in terms))
+
+    assert db.execute("select prior_year_mentions from topics").fetchone()[
+        "prior_year_mentions"] == 40
+
+
+def _views_client(views, requests=None):
+    def handler(request):
+        if requests is not None:
+            requests.append(request)
+        items = [{"timestamp": f"{d:%Y%m%d}00", "views": v} for d, v in sorted(views.items())]
+        return httpx.Response(200, json={"items": items})
+    return httpx.Client(transport=httpx.MockTransport(handler))
 
 
 def test_mainstream_date_is_first_5x_day():
     start, end = date(2024, 11, 20), date(2024, 11, 30)
-    views = {start - timedelta(days=d): 100 for d in range(1, 61)}
+    views = {start - timedelta(days=d): 200 for d in range(1, 61)}
     views[start - timedelta(days=30)] = 10_000   # one old spike doesn't move the median
-    views.update({start: 400, start + timedelta(days=1): 500,   # 4x, then exactly 5x: not yet
-                  start + timedelta(days=2): 501, start + timedelta(days=3): 9_000})
+    views.update({start: 900, start + timedelta(days=1): 1_000,  # 4.5x, then exactly 5x: not yet
+                  start + timedelta(days=2): 1_001, start + timedelta(days=3): 9_000})
     del views[start - timedelta(days=5)]          # a missing day counts as 0 views
     requests = []
 
-    def handler(request):
-        requests.append(request)
-        items = [{"timestamp": f"{d:%Y%m%d}00", "views": v} for d, v in sorted(views.items())]
-        return httpx.Response(200, json={"items": items})
+    found = backtest.mainstream_date(_views_client(views, requests), "Model Context Protocol",
+                                     start, end)
 
-    client = httpx.Client(transport=httpx.MockTransport(handler))
-
-    assert backtest.mainstream_date(client, "Model Context Protocol", start, end) == \
-        start + timedelta(days=2)
+    assert found == backtest.Mainstream(start + timedelta(days=2), None)
     (request,) = requests
     assert request.url.path == ("/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/"
                                 "all-access/user/Model_Context_Protocol/daily/2024092100/2024113000")
     assert "skills-radar" in request.headers["User-Agent"]
 
 
+def test_mainstream_date_needs_at_least_500_views():
+    """With a prior median of 10, 5x is 50; the 500-view floor applies instead."""
+    start, end = date(2024, 11, 20), date(2024, 11, 30)
+    views = {start - timedelta(days=d): 10 for d in range(1, 61)}
+    views.update({start: 300, start + timedelta(days=1): 500, start + timedelta(days=2): 501})
+
+    found = backtest.mainstream_date(_views_client(views), "X", start, end)
+
+    assert found == backtest.Mainstream(start + timedelta(days=2), None)
+
+
+def test_mainstream_date_with_a_zero_median():
+    """Views on only a few prior days: the median is 0, so only the floor counts."""
+    start, end = date(2024, 11, 20), date(2024, 11, 30)
+    views = {start - timedelta(days=d): 40 for d in range(1, 11)}
+    views.update({start: 1, start + timedelta(days=1): 450, start + timedelta(days=4): 600})
+
+    found = backtest.mainstream_date(_views_client(views), "X", start, end)
+
+    assert found == backtest.Mainstream(start + timedelta(days=4), None)
+
+
+def test_mainstream_date_flags_an_article_new_in_the_window():
+    """No views at all in the 60 days before the search start: the date is unreliable."""
+    start, end = date(2024, 11, 20), date(2024, 11, 30)
+    views = {start + timedelta(days=1): 3, start + timedelta(days=2): 700}
+
+    found = backtest.mainstream_date(_views_client(views), "X", start, end)
+
+    assert found == backtest.Mainstream(start + timedelta(days=2), "article new")
+    quiet = backtest.mainstream_date(_views_client({start: 3}), "X", start, end)
+    assert quiet == backtest.Mainstream(None, "article new")
+
+
 def test_mainstream_date_none_when_no_spike_or_no_article():
     start, end = date(2024, 11, 20), date(2024, 11, 22)
-    flat = {"items": [{"timestamp": f"{start - timedelta(days=d):%Y%m%d}00", "views": 50}
-                      for d in range(-2, 61)]}
-    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=flat)))
-    assert backtest.mainstream_date(client, "Python (programming language)", start, end) is None
+    flat = {start - timedelta(days=d): 5_000 for d in range(-2, 61)}
+    assert backtest.mainstream_date(_views_client(flat), "Python", start, end) == \
+        backtest.Mainstream(None, None)
     gone = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404, json={})))
-    assert backtest.mainstream_date(gone, "No such article", start, end) is None
+    assert backtest.mainstream_date(gone, "No such article", start, end) == \
+        backtest.Mainstream(None, "no article")
 
 
 def test_mainstream_date_encodes_slashes_and_spaces():
@@ -134,19 +206,24 @@ def test_mainstream_date_encodes_slashes_and_spaces():
     assert "/user/AC%2FDC_song/daily/" in str(seen[0].url)
 
 
-def test_fill_mainstream_dates_only_fills_missing_dates_with_an_article(monkeypatch):
+def test_fill_mainstream_dates_searches_from_60_days_before_the_window(monkeypatch):
     asked = []
-    monkeypatch.setattr(backtest, "mainstream_date",
-                        lambda client, article, start, end: asked.append(article) or start)
+
+    def fake(client, article, start, end):
+        asked.append((article, start))
+        return backtest.Mainstream(start, "article new")
+
+    monkeypatch.setattr(backtest, "mainstream_date", fake)
     topics = [{"name": "a", "mainstream_date": None, "wikipedia": "A"},
               {"name": "b", "mainstream_date": date(2024, 1, 1), "wikipedia": "B"},
               {"name": "c", "mainstream_date": None, "wikipedia": None}]
 
     out = backtest.fill_mainstream_dates(topics, None, date(2024, 11, 1))
 
-    assert asked == ["A"]
-    assert [t["mainstream_date"] for t in out] == [date(2024, 11, 1), date(2024, 1, 1), None]
-    assert out[0]["mainstream_source"] == "wikimedia" and topics[0]["mainstream_date"] is None
+    assert asked == [("A", date(2024, 9, 2))]
+    assert [t["mainstream_date"] for t in out] == [date(2024, 9, 2), date(2024, 1, 1), None]
+    assert out[0]["mainstream_reason"] == "article new"
+    assert topics[0]["mainstream_date"] is None  # the input is not changed
 
 
 # --- evaluate ------------------------------------------------------------------------------
@@ -171,13 +248,16 @@ LABELLED = [
     {"name": "MCP", "label": "positive", "keywords": ["MCP server"], "hype_date": D[1],
      "mainstream_date": D[4] + timedelta(days=20), "our_first_item": D[2] + timedelta(days=350)},
     {"name": "GraphRAG", "label": "positive", "keywords": ["GraphRAG"], "hype_date": D[0],
-     "mainstream_date": D[3], "our_first_item": None},   # only reaches the top 2 after mainstream
+     "mainstream_date": D[3], "our_first_item": None},   # only reaches the top 2 on mainstream
     {"name": "Jev", "label": "positive", "keywords": ["Jev"], "hype_date": D[2],
-     "mainstream_date": None, "our_first_item": None},   # matched by alias, not by name
+     "mainstream_date": None, "our_first_item": D[4] + timedelta(days=100)},  # by alias
     {"name": "A2A", "label": "positive", "keywords": ["A2A"], "hype_date": D[3],
      "mainstream_date": None, "our_first_item": None},   # in window, never scored
     {"name": "Old", "label": "positive", "keywords": ["Old"], "hype_date": date(2020, 1, 1),
      "mainstream_date": None, "our_first_item": None},   # outside the window: not counted
+    {"name": "RAG", "label": "positive", "keywords": ["RAG"], "hype_date": None,
+     "mainstream_date": None, "our_first_item": None},   # undated: never in recall
+    {"name": "DeepSeek R1", "label": "weak", "keywords": ["DeepSeek"], "hype_date": D[0]},
     {"name": "Rabbit R1", "label": "decoy", "keywords": ["Rabbit R1"], "hype_date": D[0]},
     {"name": "Python", "label": "perennial", "keywords": ["Python"], "hype_date": None},
     {"name": "Docker", "label": "perennial", "keywords": ["Docker"], "hype_date": None},
@@ -185,79 +265,214 @@ LABELLED = [
 
 
 def test_evaluate_lead_and_recall(db):
-    _scores(db, D[0], ["Rabbit R1", "x1", "Python", "x2"])
-    _scores(db, D[1], ["x1", "Rabbit R1", "x2", "Python"])
+    _scores(db, D[0], ["Rabbit R1", "DeepSeek R1", "Python", "x2"])
+    _scores(db, D[1], ["x1", "DeepSeek R1", "Rabbit R1", "MCP", "Python"])
     _scores(db, D[2], ["MCP", "x1", "x2"])
     _scores(db, D[2], ["x1", "x2", "x3", "MCP"])            # a later re-run of D[2] wins
-    _scores(db, D[3], ["GraphRAG", "x1", "TypeSafe tools"])
+    _scores(db, D[3], ["GraphRAG", "DeepSeek R1", "TypeSafe tools", "RAG"])
     db.execute("update topics set aliases = '{TypeSafe Jev}' where name = 'TypeSafe tools'")
     db.commit()
-    _scores(db, D[4], ["MCP", "x1"])
+    _scores(db, D[4], ["MCP", "TypeSafe tools", "x1"])
     _scores(db, D[4] - timedelta(days=30), ["Python"], mode="backfill")  # backfill: ignored
 
     m = backtest.evaluate(db, LABELLED, k=2)
 
     assert m["window"] == [D[0], D[4]] and m["days"] == 5 and m["k"] == 2
+    assert m["scored_per_day"] == {D[0]: 4, D[1]: 5, D[2]: 4, D[3]: 4, D[4]: 3}
     assert m["positives_in_window"] == ["MCP", "GraphRAG", "Jev", "A2A"]
-    # MCP is top 2 first on D[4] (the re-run demoted it on D[2]): hit, 20 days before mainstream.
+    # MCP: top 2 first on D[4] (the re-run demoted it on D[2]), 20 days before mainstream.
     # GraphRAG first reaches the top 2 on its mainstream day: a miss, lead 0.
-    # Jev ranks 3rd (by alias) on D[3]: listed, never top 2, so a miss. A2A never listed.
-    assert m["recall_at_k"] == 0.25
-    assert m["median_lead_days"] == 10.0          # median of MCP 20 and GraphRAG 0
-    assert m["median_lead_vs_ours"] == 348.0      # MCP only: (D[2] + 350) - D[4]
-    assert m["decoy_days_in_top_k"] == {"Rabbit R1": 2}
+    # Jev (by alias) reaches the top 2 on D[4] with no mainstream date: a hit without a bound,
+    # left out of the lead vs mainstream but kept in the lead vs our first item (100 days).
+    assert (m["recall_at_k"], m["recall_n"]) == (0.5, 4)
+    assert m["hits_without_mainstream_bound"] == ["Jev"]
+    assert (m["median_lead_days"], m["lead_n"]) == (10.0, 2)
+    assert (m["median_lead_vs_ours"], m["lead_vs_ours_n"]) == (224.0, 2)  # MCP 348, Jev 100
+    assert m["decoy_days_in_top_k"] == {"Rabbit R1": 1}
     assert m["perennial_days_in_top_k"] == {"Python": 0, "Docker": 0}
+    # DeepSeek ranks above every in-window positive on D[0] (none listed) and D[1] (MCP 4th).
+    assert (m["weak_days_above_positives"], m["weak_n"]) == (2, 5)
+    assert m["jev_bar"] is True and m["jev_bar_days"] == [D[2], D[2] + timedelta(days=4)]
     rows = {r["name"]: r for r in m["per_topic"]}
-    assert {k: rows["MCP"][k] for k in ("first_top_k", "days_in_top_k", "best_rank",
+    assert {k: rows["MCP"][k] for k in ("status", "first_top_k", "days_in_top_k", "best_rank",
                                         "days_listed", "hit", "lead_days", "lead_vs_ours")} == \
-        {"first_top_k": D[4], "days_in_top_k": 1, "best_rank": 1, "days_listed": 2,
-         "hit": True, "lead_days": 20, "lead_vs_ours": 348}
-    assert rows["Jev"]["best_rank"] == 3 and rows["Jev"]["hit"] is False
-    assert rows["A2A"]["days_listed"] == 0 and rows["A2A"]["first_top_k"] is None
-    assert rows["Old"]["in_window"] is False and rows["Old"]["hit"] is None
+        {"status": "hit", "first_top_k": D[4], "days_in_top_k": 1, "best_rank": 1,
+         "days_listed": 3, "hit": True, "lead_days": 20, "lead_vs_ours": 348}
+    assert [rows[n]["status"] for n in ("GraphRAG", "Jev", "A2A", "Old", "RAG", "Python")] == [
+        "miss", "hit (no mainstream bound)", "miss", "out of window", "undated (not in recall)",
+        None]
+    assert rows["Jev"]["best_rank"] == 2 and rows["Jev"]["lead_days"] is None
+    assert rows["RAG"]["best_rank"] == 4 and rows["RAG"]["hit"] is None
     assert rows["Python"]["days_listed"] == 2 and rows["Python"]["best_rank"] == 3
 
     top = backtest.daily_top(db, n=2)
     assert [(r["as_of"], r["rank"], r["name"]) for r in top] == [
-        (D[0], 1, "Rabbit R1"), (D[0], 2, "x1"), (D[1], 1, "x1"), (D[1], 2, "Rabbit R1"),
-        (D[2], 1, "x1"), (D[2], 2, "x2"), (D[3], 1, "GraphRAG"), (D[3], 2, "x1"),
-        (D[4], 1, "MCP"), (D[4], 2, "x1")]
+        (D[0], 1, "Rabbit R1"), (D[0], 2, "DeepSeek R1"), (D[1], 1, "x1"),
+        (D[1], 2, "DeepSeek R1"), (D[2], 1, "x1"), (D[2], 2, "x2"), (D[3], 1, "GraphRAG"),
+        (D[3], 2, "DeepSeek R1"), (D[4], 1, "MCP"), (D[4], 2, "TypeSafe tools")]
 
 
 def test_evaluate_with_no_positives_in_window(db):
-    _scores(db, D[0], ["x1"])
+    _scores(db, D[0], ["x1", "DeepSeek R1"])
     m = backtest.evaluate(db, LABELLED[4:], k=5)
-    assert m["recall_at_k"] is None and m["median_lead_days"] is None
-    assert m["median_lead_vs_ours"] is None
+    assert (m["recall_at_k"], m["recall_n"]) == (None, 0)
+    assert m["median_lead_days"] is None and m["median_lead_vs_ours"] is None
+    assert m["weak_days_above_positives"] is None and m["jev_bar"] is None
+
+
+def test_jev_bar_uses_the_five_days_from_early_access(db):
+    jev = [{"name": "Jev", "label": "positive", "keywords": ["Jev"],
+            "hype_date": date(2026, 9, 15), "mainstream_date": None, "our_first_item": None}]
+    for day in (date(2026, 9, 14), date(2026, 9, 20)):
+        _scores(db, day, ["Jev"])
+    late = backtest.evaluate(db, jev)
+    assert late["jev_bar"] is False
+    assert late["jev_bar_days"] == [date(2026, 9, 15), date(2026, 9, 19)]
+    _scores(db, date(2026, 9, 19), ["Jev"])
+    assert backtest.evaluate(db, jev)["jev_bar"] is True
 
 
 # --- report --------------------------------------------------------------------------------
+
+CAVEAT = ("Keyword mode ranks only the labelled topics; the proof is an --llm run on a window "
+          "after the model's training cutoff.")
+
 
 def _row(day, rank, name, stage):
     return {"as_of": day, "rank": rank, "name": name, "priority": 0.5, "n": 1.0, "u": 0.5,
             "r": 1.0, "t": 1.0, "stage": stage, "labels": ["framework_tool"], "coverage": "none"}
 
 
-def test_report_has_stage_counts_and_coverage_note(db, tmp_path):
+def test_report_has_counts_n_caveat_and_coverage_note(db, tmp_path):
     _scores(db, D[0], ["MCP", "Rabbit R1"])
-    metrics = backtest.evaluate(db, LABELLED, k=5)
+    labelled = [{**LABELLED[0], "mainstream_reason": "article new"}, *LABELLED[1:]]
+    metrics = backtest.evaluate(db, labelled, k=5)
     top = [_row(D[0], 1, "MCP", "saturated"), _row(D[0], 2, "Rabbit R1", "saturated"),
            _row(D[0], 3, "x", "sweet spot"), _row(D[1], 1, "MCP", "emerging")]
     path = tmp_path / "sub" / "report.md"
 
-    backtest.write_report(metrics, top, path, context={"schema": "bt_x", "clustering": "keyword"})
+    backtest.write_report(metrics, top, path, keyword_mode=True,
+                          context={"schema": "bt_x", "clustering": "keyword"})
 
     text = path.read_text()
     assert "Catalog coverage not checked" in text
     assert "- schema: bt_x" in text
-    assert "| day | sweet spot | emerging | too early | saturated |" in text
-    assert f"| {D[0]} | 1 | 0 | 0 | 2 |" in text
-    assert f"| {D[1]} | 0 | 1 | 0 | 0 |" in text
-    assert "| recall@5 |" in text and "| MCP | positive |" in text
+    assert "| day | topics scored | sweet spot | emerging | too early | saturated |" in text
+    assert f"| {D[0]} | 2 | 1 | 0 | 0 | 2 |" in text
+    assert f"| {D[1]} | – | 0 | 1 | 0 | 0 |" in text
+    # Only GraphRAG's hype date is in the one-day window, and it is not listed.
+    assert "| recall@5 | 0.000 | 1 |" in text
+    bar = text.index("## Pass bar")
+    assert bar < text.index(CAVEAT) < text.index("| check | value | n | result |")
+    assert "| recall@5 >= 60% | 0.000 | 1 | FAIL |" in text
+    assert "| weak days ranked above every positive (target 0) | 0 | 1 | PASS |" in text
+    assert "Jev in top" not in text  # Jev is not in this window
+    assert "| GraphRAG | positive | miss |" in text
+    assert "| RAG | positive | undated (not in recall) |" in text
+    assert f"{D[4] + timedelta(days=20)} (unreliable: article new)" in text
     assert "| 1 | MCP | 0.500 |" in text
 
+    metrics |= {"jev_bar": False, "jev_bar_days": [date(2026, 9, 15), date(2026, 9, 19)]}
     backtest.write_report(metrics, top, path, coverage_checked=True)
-    assert "Catalog coverage not checked" not in path.read_text()
+    text = path.read_text()
+    assert "Catalog coverage not checked" not in text and CAVEAT not in text
+    assert "| Jev in top 5 on any day 2026-09-15..2026-09-19 | – | – | FAIL |" in text
+
+
+# --- aggregate over windows ----------------------------------------------------------------
+
+E0 = D[0] + timedelta(days=100)
+WINDOW_TOPICS = [
+    {"name": "MCP", "label": "positive", "keywords": ["MCP"], "hype_date": D[0],
+     "mainstream_date": D[0] + timedelta(days=30), "our_first_item": D[0] + timedelta(days=100)},
+    {"name": "GraphRAG", "label": "positive", "keywords": ["GraphRAG"], "hype_date": E0,
+     "mainstream_date": E0 + timedelta(days=10), "our_first_item": None},
+    {"name": "RAG", "label": "positive", "keywords": ["RAG"], "hype_date": None,
+     "mainstream_date": None, "our_first_item": None},
+    {"name": "DeepSeek R1", "label": "weak", "keywords": ["DeepSeek"], "hype_date": None},
+    {"name": "Rabbit R1", "label": "decoy", "keywords": ["Rabbit R1"], "hype_date": None},
+    {"name": "Python", "label": "perennial", "keywords": ["Python"], "hype_date": None},
+]
+
+
+def _two_windows(db):
+    """Metrics of two replays evaluated one after the other in the same schema."""
+    _scores(db, D[0], ["MCP", "Python"])
+    _scores(db, D[1], ["Rabbit R1", "RAG"])
+    first = backtest.evaluate(db, WINDOW_TOPICS, k=2)
+    db.execute("delete from topic_scores")
+    db.execute("delete from runs")
+    db.commit()
+    _scores(db, E0, ["GraphRAG", "DeepSeek R1"])
+    _scores(db, E0 + timedelta(days=1), ["x1", "Python", "MCP"])
+    second = backtest.evaluate(db, WINDOW_TOPICS, k=2)
+    return [{"name": "w1", "start": D[0], "end": D[1], "schema": "bt_w1", "metrics": first},
+            {"name": "w2", "start": E0, "end": E0 + timedelta(days=1), "schema": "bt_w2",
+             "metrics": second}]
+
+
+def test_aggregate_pools_windows(db, tmp_path):
+    results = _two_windows(db)
+
+    agg = backtest.aggregate(results)
+
+    assert (agg["recall_at_k"], agg["recall_n"]) == (1.0, 2)
+    assert (agg["median_lead_days"], agg["lead_n"]) == (20.0, 2)       # MCP 30, GraphRAG 10
+    assert (agg["median_lead_vs_ours"], agg["lead_vs_ours_n"]) == (100.0, 1)
+    assert agg["decoy_days_in_top_k"] == {"Rabbit R1": 1}
+    assert agg["perennial_days_in_top_k"] == {"Python": 2}
+    assert (agg["weak_days_above_positives"], agg["weak_n"]) == (0, 4)
+    assert agg["jev_bar"] is None
+    assert agg["undated"] == {"RAG": {"w1": 2, "w2": None}}
+
+    path = tmp_path / "all.md"
+    backtest.write_aggregate_report(agg, results, path, keyword_mode=True)
+    text = path.read_text()
+    assert "Catalog coverage not checked" in text and CAVEAT in text
+    assert "| recall@2 | 1.000 | 2 |" in text
+    assert "| recall@2 >= 60% | 1.000 | 2 | PASS |" in text
+    assert "| undated positive (not in recall) | w1 | w2 |" in text
+    assert "| RAG | 2 | – |" in text
+    assert f"| w1 | {D[0]}..{D[1]} | bt_w1 | 2 | 1 | 1.000 | 2..2 |" in text
+    assert f"| w2 | GraphRAG | hit | {E0} |" in text
+
+
+def test_run_all_replays_each_window_in_its_own_schema(db, tmp_path, monkeypatch, capsys):
+    results = _two_windows(db)
+    windows = tmp_path / "windows.yaml"
+    windows.write_text(yaml.safe_dump([{k: r[k] for k in ("name", "start", "end")}
+                                       for r in results]))
+    calls = []
+
+    def fake(start, end, schema=None, keyword=True, topics_path=None, url=None):
+        calls.append((start, end, schema, keyword))
+        return next(r["metrics"] for r in results if r["schema"] == schema)
+
+    monkeypatch.setattr(backtest, "run_backtest", fake)
+    report = tmp_path / "report_all.md"
+
+    agg = backtest.run_all(windows, keyword=False, report_path=report)
+
+    assert calls == [(D[0], D[1], "bt_w1", False), (E0, E0 + timedelta(days=1), "bt_w2", False)]
+    assert agg["recall_n"] == 2 and "| w2 |" in report.read_text()
+    assert capsys.readouterr().err.count("knows how") == 2  # both windows end before 2026-07
+
+
+def test_windows_yaml_has_one_window_per_dated_positive():
+    topics = backtest.load_topics(REPO / "backtest" / "topics.yaml")
+    windows = backtest.load_topics(REPO / "backtest" / "windows.yaml")
+    dated = {t["name"]: t["hype_date"] for t in topics
+             if t["label"] == "positive" and t["hype_date"]}
+
+    by_topic = {w["topic"]: w for w in windows}
+    assert len(by_topic) == len(windows) and set(by_topic) == set(dated)
+    for name, hype in dated.items():
+        w = by_topic[name]
+        assert backtest.re.fullmatch(r"[a-z0-9_]+", w["name"])
+        if name == "Jev":
+            assert (w["start"], w["end"]) == (date(2026, 9, 8), date(2026, 9, 22))
+        else:
+            assert (w["start"], w["end"]) == (hype - timedelta(days=14), hype + timedelta(days=7))
 
 
 # --- replay --------------------------------------------------------------------------------
@@ -341,7 +556,7 @@ def test_topics_yaml_has_every_spec_topic_with_safe_keywords():
         assert match_topic(t["name"], known, load_aliases()) is None, t["name"]
         known.append({"topic_id": i, "canonical_name": canonical(t["name"], load_aliases()),
                       "aliases": []})
-    match ={t["name"]: backtest.matcher(t["keywords"]) for t in topics}
+    match = {t["name"]: backtest.matcher(t["keywords"]) for t in topics}
     assert match["uv"].search("uv: Python packaging in Rust")
     assert not match["uv"].search("uvicorn and uvloop: fast ASGI")
     assert not match["uv"].search("UV index forecast for Toronto")
@@ -351,19 +566,42 @@ def test_topics_yaml_has_every_spec_topic_with_safe_keywords():
 
 # --- CLI -------------------------------------------------------------------------------------
 
-def test_cli_backtest(monkeypatch):
+@pytest.fixture
+def cli_calls(monkeypatch):
     calls = []
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused")  # pragma: allowlist secret
     monkeypatch.setattr(cli.backtest, "run_backtest",
                         lambda start, end, schema=None, keyword=True: calls.append(
-                            (start, end, schema, keyword)) or {})
+                            ("one", start, end, schema, keyword)) or {})
+    monkeypatch.setattr(cli.backtest, "run_all",
+                        lambda keyword=True: calls.append(("all", keyword)) or {})
+    return calls
 
+
+def test_cli_backtest(cli_calls, capsys):
     cli.main(["backtest", "--from", "2024-11-01", "--to", "2024-12-15"])
+    assert "knows how" not in capsys.readouterr().err  # keyword mode: no warning
     cli.main(["backtest", "--from", "2026-09-08", "--to", "2026-09-22", "--schema", "bt_jev",
               "--llm"])
+    assert "knows how" not in capsys.readouterr().err  # after the model's training cutoff
+    cli.main(["backtest", "--from", "2024-11-01", "--to", "2024-12-15", "--llm"])
+    assert "knows how" in capsys.readouterr().err
+    cli.main(["backtest", "--all"])
+    cli.main(["backtest", "--all", "--llm"])
 
-    assert calls == [(date(2024, 11, 1), date(2024, 12, 15), None, True),
-                     (date(2026, 9, 8), date(2026, 9, 22), "bt_jev", False)]
+    assert cli_calls == [("one", date(2024, 11, 1), date(2024, 12, 15), None, True),
+                         ("one", date(2026, 9, 8), date(2026, 9, 22), "bt_jev", False),
+                         ("one", date(2024, 11, 1), date(2024, 12, 15), None, False),
+                         ("all", True), ("all", False)]
+
+
+@pytest.mark.parametrize("argv", [["backtest"], ["backtest", "--from", "2024-11-01"],
+                                  ["backtest", "--all", "--from", "2024-11-01"],
+                                  ["backtest", "--all", "--schema", "bt_x"]])
+def test_cli_backtest_needs_a_window_or_all(cli_calls, argv):
+    with pytest.raises(SystemExit):
+        cli.main(argv)
+    assert cli_calls == []
 
 
 def test_keyword_cluster_binds_like_cluster(db):

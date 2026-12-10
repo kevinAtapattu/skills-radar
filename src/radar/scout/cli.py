@@ -4,10 +4,12 @@
     radar-scout run [--as-of YYYY-MM-DD]
     radar-scout backfill --as-of YYYY-MM-DD [--days N]
     radar-scout backtest --from YYYY-MM-DD --to YYYY-MM-DD [--schema S] [--llm]
+    radar-scout backtest --all [--llm]
 
 Needs DATABASE_URL (and AUTHOR_SALT to collect). Dates are UTC days.
 """
 import argparse
+import sys
 from datetime import UTC, date, datetime, timedelta
 
 from radar.common.config import require_env
@@ -31,8 +33,10 @@ def _parser() -> argparse.ArgumentParser:
     bf.add_argument("--as-of", type=date.fromisoformat, required=True)
     bf.add_argument("--days", type=int, default=30)
     bt = sub.add_parser("backtest", help="replay past days in a bt_* schema and write a report")
-    bt.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
-    bt.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
+    bt.add_argument("--from", dest="start", type=date.fromisoformat)
+    bt.add_argument("--to", dest="end", type=date.fromisoformat)
+    bt.add_argument("--all", action="store_true",
+                    help="replay every window in backtest/windows.yaml and pool the results")
     bt.add_argument("--schema", default=None,
                     help="schema to recreate; must start with bt_ (default: bt_<from>_<to>)")
     bt.add_argument("--llm", action="store_true",
@@ -40,13 +44,29 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = _parser().parse_args(argv)
-    require_env("DATABASE_URL")
-    if args.command == "backtest":  # opens its own connections to the backtest schema
+def _backtest(args, parser: argparse.ArgumentParser) -> None:
+    """Run one window (--from/--to) or every window (--all); opens its own connections."""
+    if args.all:
+        if args.start or args.end or args.schema:
+            parser.error("--all takes no --from, --to or --schema")
+        metrics = backtest.run_all(keyword=not args.llm)
+    else:
+        if not (args.start and args.end):
+            parser.error("backtest needs --from and --to, or --all")
+        if args.llm and (warning := backtest.llm_warning(args.end)):
+            print(warning, file=sys.stderr)
         metrics = backtest.run_backtest(args.start, args.end, schema=args.schema,
                                         keyword=not args.llm)
-        print(f"recall@{metrics.get('k')}: {metrics.get('recall_at_k')}")
+    print(f"recall@{metrics.get('k')}: {metrics.get('recall_at_k')}"
+          f" (n={metrics.get('recall_n')})")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    require_env("DATABASE_URL")
+    if args.command == "backtest":
+        _backtest(args, parser)
         return
     con = connect()
     try:
