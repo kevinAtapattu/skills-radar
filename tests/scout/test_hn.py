@@ -4,7 +4,7 @@ Fixtures were fetched on 2026-12-10 (see .superpowers/sdd/2026-12-10-topic-scout
 over_1000.json is the recorded truncated response with nbHits changed from 6455 to 2400.
 """
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -13,8 +13,8 @@ import pytest
 from radar.scout.collect import hn
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "hn"
-DEC_10 = datetime(2025, 12, 10, tzinfo=timezone.utc)
-DEC_11 = datetime(2025, 12, 11, tzinfo=timezone.utc)
+DEC_10 = datetime(2025, 12, 10, tzinfo=UTC)
+DEC_11 = datetime(2025, 12, 11, tzinfo=UTC)
 
 
 def load(name):
@@ -55,7 +55,7 @@ def test_fetch_stories_keeps_every_story_and_maps_fields():
     assert item.title == "Nature's many attempts to evolve a Nostr"
     assert item.url == "https://newsletter.squishy.computer/p/natures-many-attempts-to-evolve-a"
     assert item.metrics == {"points": 204, "num_comments": 170}
-    assert item.created_at == datetime(2025, 12, 10, 23, 54, 34, tzinfo=timezone.utc)
+    assert item.created_at == datetime(2025, 12, 10, 23, 54, 34, tzinfo=UTC)
     assert item.author_hash is not None and item.author_hash != "fiatjaf"
     assert items["46225738"].metrics == {"points": 3, "num_comments": 0}
     ask = items["46225583"]  # Ask HN: no url, so the HN item URL; text cut to 500
@@ -84,8 +84,8 @@ def test_fetch_splits_window_when_over_1000_hits():
         return {**over, "nbHits": len(part), "hits": part}
 
     client, requests = mock_client(respond)
-    items = hn.fetch_stories(client, datetime.fromtimestamp(start, timezone.utc),
-                             datetime.fromtimestamp(end, timezone.utc))
+    items = hn.fetch_stories(client, datetime.fromtimestamp(start, UTC),
+                             datetime.fromtimestamp(end, UTC))
 
     assert [window(r) for r in requests] == [(start, end), (start, mid), (mid, end)]
     assert sorted(i.external_id for i in items) == sorted(h["objectID"] for h in hits)

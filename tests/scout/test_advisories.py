@@ -5,7 +5,7 @@ ghsa/no_fix.json is one advisory object taken from a recorded page.
 ghsa/withdrawn.json is page1.json with GHSA-3pfc-79r8-p8r7's withdrawn_at set by hand.
 """
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import httpx
@@ -19,8 +19,8 @@ FIXTURES = REPO / "tests" / "fixtures"
 # The Link header recorded with ghsa/page1.json.
 PAGE2_URL = ("https://api.github.com/advisories?ecosystem=pip&severity=high&per_page=3"
              "&after=Y3Vyc29yOnYyOpK0MjAyNi0xMi0wOVQxOToyNTo0OVrOAAhu1Q%3D%3D")
-SINCE = datetime(2026, 12, 9, tzinfo=timezone.utc)
-UNTIL = datetime(2026, 12, 10, tzinfo=timezone.utc)
+SINCE = datetime(2026, 12, 9, tzinfo=UTC)
+UNTIL = datetime(2026, 12, 10, tzinfo=UTC)
 
 
 def load(name):
@@ -70,7 +70,7 @@ def test_advisory_fields_and_pagination():
     cms = next(i for i in items if i.external_id == "GHSA-vwcw-r26r-22cc")
     assert cms.source == "ghsa"
     assert cms.url == "https://github.com/advisories/GHSA-vwcw-r26r-22cc"
-    assert cms.created_at == datetime(2026, 12, 9, 0, 46, 30, tzinfo=timezone.utc)
+    assert cms.created_at == datetime(2026, 12, 9, 0, 46, 30, tzinfo=UTC)
     assert cms.author_hash is None
     assert cms.metrics == {
         "cve_id": None,
@@ -113,8 +113,8 @@ def test_withdrawn_advisory_is_skipped():
 def test_collect_window_never_passes_as_of(db, monkeypatch):
     monkeypatch.chdir(REPO)  # collect reads config/sources.yaml
     as_of, days = date(2025, 12, 10), 2
-    window_start = int(datetime(2025, 12, 9, tzinfo=timezone.utc).timestamp())
-    end_of_as_of = int(datetime(2025, 12, 11, tzinfo=timezone.utc).timestamp())
+    window_start = int(datetime(2025, 12, 9, tzinfo=UTC).timestamp())
+    end_of_as_of = int(datetime(2025, 12, 11, tzinfo=UTC).timestamp())
 
     comments = load("hn/comments_page.json")
     comments["hits"][0]["story_id"] = 46225803  # one comment on a stored story; the rest are orphans

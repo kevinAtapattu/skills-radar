@@ -1,6 +1,6 @@
 """Hacker News stories, comment counts and past mentions from the Algolia HN Search API."""
 from collections import Counter
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 import httpx
 
@@ -58,7 +58,7 @@ def fetch_stories(client: httpx.Client, start: datetime, end: datetime) -> list[
             url=hit.get("url") or f"https://news.ycombinator.com/item?id={story_id}",
             title=hit.get("title") or "",
             text=(hit.get("story_text") or "")[:TEXT_CHARS],
-            created_at=datetime.fromtimestamp(hit["created_at_i"], timezone.utc),
+            created_at=datetime.fromtimestamp(hit["created_at_i"], UTC),
             metrics={"points": hit.get("points") or 0,
                      "num_comments": hit.get("num_comments") or 0},
             author_hash=author_hash("hn", hit.get("author")),
@@ -73,7 +73,7 @@ def fetch_comment_counts(client: httpx.Client, start: datetime,
     Returns `("hn", story_id, day, count)` rows. Comment text and authors are not kept.
     """
     counts = Counter(
-        (str(hit["story_id"]), datetime.fromtimestamp(hit["created_at_i"], timezone.utc).date())
+        (str(hit["story_id"]), datetime.fromtimestamp(hit["created_at_i"], UTC).date())
         for hit in _search(client, "comment", _epoch(start), _epoch(end))
         if hit.get("story_id") is not None
     )
@@ -82,7 +82,7 @@ def fetch_comment_counts(client: httpx.Client, start: datetime,
 
 def prior_mentions(client: httpx.Client, terms: list[str], before: date, days: int = 365) -> int:
     """Stories matching each quoted term in [before - days, before) (UTC days), summed over terms."""
-    end = datetime.combine(before, time(), timezone.utc)
+    end = datetime.combine(before, time(), UTC)
     start = end - timedelta(days=days)
     return sum(
         _get(client, "search", {"query": f'"{term}"', "tags": "story",

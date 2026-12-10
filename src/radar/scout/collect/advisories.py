@@ -1,6 +1,6 @@
 """Security advisories from the GitHub Advisory Database (reviewed advisories)."""
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from itertools import product
 
 import httpx
@@ -14,7 +14,7 @@ TEXT_CHARS = 500
 def _utc(dt: datetime) -> str:
     if dt.tzinfo is None:
         raise ValueError(f"naive datetime {dt}; pass a timezone-aware (UTC) datetime")
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
 
 
 def _headers() -> dict:

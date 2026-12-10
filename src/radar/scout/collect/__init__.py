@@ -1,5 +1,5 @@
 """Collectors: fetch items from outside sources into `raw_items`."""
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 import httpx
 
@@ -35,8 +35,8 @@ def collect(con, run_id: int, source: str, as_of: date,
     if source not in enabled_sources(config):
         raise ValueError(f"source {source!r} is not one of the enabled sources in config/sources.yaml")
     settings = config[source]
-    start = datetime.combine(as_of - timedelta(days=days - 1), time(), timezone.utc)
-    end = datetime.combine(as_of + timedelta(days=1), time(), timezone.utc)  # exclusive
+    start = datetime.combine(as_of - timedelta(days=days - 1), time(), UTC)
+    end = datetime.combine(as_of + timedelta(days=1), time(), UTC)  # exclusive
 
     own_client = client is None
     client = client or make_client()

@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -26,7 +26,7 @@ def test_author_hash_is_salted_and_requires_salt(monkeypatch):
 
 def _item(source, external_id, url, points):
     return RawItem(source=source, external_id=external_id, url=url, title="LangGraph 1.0",
-                   text="", created_at=datetime(2026, 12, 9, 12, tzinfo=timezone.utc),
+                   text="", created_at=datetime(2026, 12, 9, 12, tzinfo=UTC),
                    metrics={"points": points}, author_hash=None)
 
 
