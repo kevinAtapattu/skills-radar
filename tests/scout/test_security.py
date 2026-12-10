@@ -1,11 +1,18 @@
 """Security alerts: advisory selection, re-send rule, topic links and alert text (spec §6.7)."""
 from datetime import UTC, date, datetime, time, timedelta
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from radar.scout.items import RawItem, save_items
 from radar.scout.runs import start_run
-from radar.scout.security import alert_text, security_news, select_alerts, send_payload
+from radar.scout.security import (
+    alert_text,
+    item_mentions,
+    security_news,
+    select_alerts,
+    send_payload,
+)
 
 AS_OF = date(2026, 12, 9)
 CFG = {"enabled": True, "ecosystems": ["pip", "npm"], "severities": ["high", "critical"]}
@@ -225,3 +232,55 @@ def test_send_payload_round_trips_through_the_resend_rule(db):
     _sent(db, earlier, "GHSA-p", send_payload(first[0]))
 
     assert select_alerts(db, run_id, AS_OF, cfg=CFG) == []
+
+
+def test_medium_to_high_is_a_severity_rise(db):
+    earlier = start_run(db, AS_OF - timedelta(days=3), "live")
+    run_id = start_run(db, AS_OF, "live")
+    _advisory(db, earlier, "GHSA-med", severity="high", updated=_at(AS_OF))
+    _sent(db, earlier, "GHSA-med", {"severity": "medium", "packages": [_pkg("pkg-GHSA-med")]})
+    _advisory(db, earlier, "GHSA-medium-now", severity="medium", updated=_at(AS_OF))
+    # GitHub REST says "medium", GraphQL says "moderate": same rank, so not a rise.
+    _advisory(db, earlier, "GHSA-same-rank", severity="moderate", updated=_at(AS_OF))
+    _sent(db, earlier, "GHSA-same-rank",
+          {"severity": "medium", "packages": [_pkg("pkg-GHSA-same-rank")]})
+
+    alerts = select_alerts(db, run_id, AS_OF, cfg=CFG)
+    assert [(a["ghsa_id"], a["reason"]) for a in alerts] == [("GHSA-med", "severity_rose")]
+    wide = {**CFG, "severities": ["medium", "moderate", "high", "critical"]}
+    assert {a["ghsa_id"] for a in select_alerts(db, run_id, AS_OF, cfg=wide)} == {
+        "GHSA-med", "GHSA-medium-now"}
+
+
+def _adv(*names, ghsa="GHSA-aaaa-bbbb-cccc", cve="CVE-2026-9999"):
+    return {"ghsa_id": ghsa, "cve_id": cve, "packages": [_pkg(n) for n in names]}
+
+
+@pytest.mark.parametrize(("name", "title", "text", "expected"), [
+    ("ip", "", "Attackers logged the IP address", False),
+    ("next", "Patch due next week", "", False),
+    ("send", "", "they send tokens to a remote host", False),
+    ("next", "", "Upgrade next@15.2.3 today", True),
+    ("next", "", "Pinned next==15.2 in CI", True),
+    ("next", "", "We run next 15.2.3 in prod", True),
+    ("next", "", "the next 2.0 release", False),
+    ("ip", "", "traffic from attacker IP 10.0.0.1", False),
+    ("next", "", "Run npm install next to update", True),
+    ("next", "", "the package called next", True),
+    ("ip", "", "<p>Check <code>ip</code> in your lockfile</p>", True),
+    ("ip", "The `ip` module is backdoored", "", True),
+    ("ip", "", "IP addresses leaked, see GHSA-aaaa-bbbb-cccc", True),
+    ("requests", "", "a flaw in the requests library", True),
+    ("pkg", "", "compromised @org/pkg release", False),
+    ("lodash", "", "compromised @evil/lodash release", False),  # distinctive, still not it
+    ("@org/pkg", "", "compromised @org/pkg release", True),
+    ("debug", "", "hard to debug this backdoor", False),
+])
+def test_package_mentions_need_distinctive_names_or_package_context(name, title, text, expected):
+    assert item_mentions(_adv(name), title, text) is expected
+
+
+def test_ids_match_whole_word_case_insensitive():
+    assert item_mentions(_adv("x"), "", "see ghsa-aaaa-bbbb-cccc")
+    assert item_mentions(_adv("x"), "cve-2026-9999 explained", "")
+    assert not item_mentions(_adv("x"), "", "CVE-2026-99990")

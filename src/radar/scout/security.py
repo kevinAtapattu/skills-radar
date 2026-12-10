@@ -6,13 +6,21 @@ the Slack step stores each send with `send_payload(alert)` so the re-send rule c
 """
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from functools import cache
+from pathlib import Path
+
+import yaml
 
 from radar.common.config import load_config
 from radar.scout.text import plain
 
 RECENT = 3       # security topics with an item in days 0-2 (as_of - 2 .. as_of)
 NEWS_LINKS = 3   # item links per "in the news" topic
-SEVERITY_RANK = {"low": 0, "moderate": 1, "high": 2, "critical": 3}
+# GitHub REST says "medium", GraphQL and the web UI say "moderate". Unknown ranks -1.
+SEVERITY_RANK = {"low": 0, "medium": 1, "moderate": 1, "high": 2, "critical": 3}
+# Repo root is three levels above src/radar/scout/, so this works from any cwd.
+STOPWORDS_FILE = Path(__file__).resolve().parents[3] / "config" / "security_stopwords.yaml"
+DISTINCTIVE_MIN = 5  # shorter package names count only in package context
 
 # Advisories published or updated on the UTC day `as_of`. Nothing after `as_of` is read.
 _ADVISORIES = """
@@ -92,11 +100,61 @@ def _reason(adv: dict, last: dict | None, sent: bool) -> str | None:
     return None
 
 
-def _mention_pattern(terms: list[str]) -> re.Pattern:
-    """Any of `terms` as a whole word, case-insensitive. A hyphen counts as part of a word,
-    so "requests-oauthlib" mentions neither "requests" nor "oauthlib"."""
-    alternatives = "|".join(re.escape(t) for t in sorted(set(terms), key=len, reverse=True))
-    return re.compile(rf"(?<![\w-])(?:{alternatives})(?![\w-])", re.I)
+@cache
+def load_stopwords() -> frozenset[str]:
+    """Package names in config/security_stopwords.yaml, lowercased."""
+    return frozenset(w.lower() for w in yaml.safe_load(STOPWORDS_FILE.read_text())["stopwords"])
+
+
+def _word(term: str) -> str:
+    """`term` as a whole word. `-`, `@` and `/` count as word characters on the left and `-`
+    on the right, so "requests-oauthlib" mentions neither "requests" nor "oauthlib" and
+    "@org/pkg" doesn't mention "pkg"."""
+    return rf"(?<![\w@/-]){re.escape(term)}(?![\w-])"
+
+
+# Directly followed by a version: name@1.2 or name==1.2, or name 1.2.3 after a space. The
+# space form needs exactly three parts, so "the next 2.0 release" and "IP 10.0.0.1" don't count.
+_VERSION_AFTER = r"(?:(?:@|==)v?\d+(?:\.\d+)*|\s+v?\d+\.\d+\.\d+(?![.\d]))"
+# Up to two other tokens between the keyword and the name: "npm install -D next".
+_KEYWORD_BEFORE = r"\b(?:npm|pip|pypi|packages?)\b(?:\s+\S+){0,2}?\s+[\"'`(]?"
+
+
+def _in_package_context(word: str, raw: str, text: str) -> bool:
+    """The name in `word` is written the way packages are: with a version, after an
+    npm/pip/pypi/package keyword (plain `text`), or in backticks or <code> (`raw` HTML)."""
+    return any(re.search(p, s, re.I) for p, s in (
+        (word + _VERSION_AFTER, text),
+        (_KEYWORD_BEFORE + word, text),
+        (rf"`[^`\n]*{word}[^`\n]*`", raw),
+        (rf"<code>[^<]*{word}[^<]*</code>", raw),
+    ))
+
+
+def item_mentions(adv: dict, title: str | None, text: str | None,
+                  stopwords: frozenset[str] | None = None) -> bool:
+    """Whether an item (raw `title` and HTML `text`) mentions advisory `adv`.
+
+    The GHSA or CVE ID, or a scoped npm name (`@scope/name`), counts as a whole word,
+    case-insensitive. Any other package name counts only if it is distinctive (at least
+    DISTINCTIVE_MIN characters and not in `stopwords`, default config/security_stopwords.yaml)
+    or the item writes it in package context (`_in_package_context`). An item that names the
+    advisory's GHSA/CVE ID matches on the ID alone, which covers the "same item" rule.
+    """
+    stopwords = load_stopwords() if stopwords is None else stopwords
+    raw = f"{title or ''}\n{text or ''}"
+    plain_text = f"{plain(title)}\n{plain(text)}"
+    ids = [t for t in (adv["ghsa_id"], adv.get("cve_id")) if t]
+    if ids and re.search("|".join(_word(t) for t in ids), plain_text, re.I):
+        return True
+    for name in {p["name"] for p in adv["packages"]}:
+        word = _word(name)
+        if not re.search(word, plain_text, re.I):
+            continue
+        distinctive = len(name) >= DISTINCTIVE_MIN and name.lower() not in stopwords
+        if name.startswith("@") or distinctive or _in_package_context(word, raw, plain_text):
+            return True
+    return False
 
 
 def _security_topics(con, as_of: date) -> dict[int, dict]:
@@ -107,17 +165,14 @@ def _security_topics(con, as_of: date) -> dict[int, dict]:
         topic = topics.setdefault(row["topic_id"], {
             "name": row["name"], "description": row["description"],
             "newest": row["created_at"], "items": []})
-        title = plain(row["title"])
-        topic["items"].append({"title": title, "url": row["url"],
-                               "haystack": f"{title}\n{plain(row['text'])}"})
+        topic["items"].append({"title": plain(row["title"]), "url": row["url"],
+                               "raw_title": row["title"], "raw_text": row["text"]})
     return topics
 
 
 def _mentioned_by(adv: dict, topics: dict[int, dict]) -> list[int]:
-    terms = [adv["ghsa_id"], adv["cve_id"], *(p["name"] for p in adv["packages"])]
-    pattern = _mention_pattern([t for t in terms if t])
     return sorted(tid for tid, topic in topics.items()
-                  if any(pattern.search(item["haystack"]) for item in topic["items"]))
+                  if any(item_mentions(adv, i["raw_title"], i["raw_text"]) for i in topic["items"]))
 
 
 def select_alerts(con, run_id: int, as_of: date, cfg: dict | None = None) -> list[dict]:
@@ -129,7 +184,7 @@ def select_alerts(con, run_id: int, as_of: date, cfg: dict | None = None) -> lis
     before is `new`; one sent before is re-sent only if its severity rose or a fixed version
     appeared since its latest send, otherwise it is dropped.
 
-    Advisories mentioned (GHSA ID, CVE ID or package name, whole word) by an item of a
+    Advisories mentioned (see `item_mentions`) by an item of a
     security topic active in days 0-2 come first, then critical before high, then the most
     recently updated. Each alert has `ghsa_id`, `cve_id`, `severity`, `summary`, `url`,
     `packages`, `published_at`, `updated_at`, `item_id`, `reason` and `topic_ids` (the
@@ -230,3 +285,4 @@ def alert_text(adv: dict) -> str:
     if adv.get("summary"):
         lines.append(_esc(adv["summary"]))
     return "\n".join(lines)
+

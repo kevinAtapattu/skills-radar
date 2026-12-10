@@ -1,0 +1,52 @@
+# Package names too common in ordinary text to count as a mention on their own (spec §6.7,
+# radar.scout.security). Names shorter than 5 characters are never distinctive either. A
+# listed name still counts in package context: `next@15.2.3`, `npm install next`, `next`
+# in backticks or <code>, or an item that also names the advisory's GHSA/CVE ID.
+# Lowercase; compared case-insensitively.
+stopwords:
+  # seed list (coordinator decision 3, amended 2026-12-10)
+  - next
+  - debug
+  - express
+  - request
+  - cookie
+  - send
+  - react
+  - chalk
+  - glob
+  - ws
+  - ip
+  - tar
+  - ms
+  - qs
+  - semver
+  - path
+  - url
+  - util
+  - core
+  - http
+  - json
+  - yaml
+  - test
+  - node
+  - python
+  - django
+  - flask
+  # other common words that are also popular package names
+  - async
+  - buffer
+  - client
+  - colors
+  - config
+  - crypto
+  - events
+  - image
+  - moment
+  - proxy
+  - server
+  - setup
+  - stream
+  - string
+  - token
+  - tools
+  - utils
