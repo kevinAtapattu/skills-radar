@@ -1,0 +1,509 @@
+{
+  "exhaustive": {
+    "nbHits": true,
+    "typo": true
+  },
+  "exhaustiveNbHits": true,
+  "exhaustiveTypo": true,
+  "hits": [
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "overflowy"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "HTTP load generator, inspired by rakyll/hey with TUI animation"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://github.com/hatoo/oha"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_overflowy",
+        "story_46225843"
+      ],
+      "author": "overflowy",
+      "created_at": "2025-12-10T23:59:14Z",
+      "created_at_i": 1765411154,
+      "num_comments": 0,
+      "objectID": "46225843",
+      "points": 2,
+      "story_id": 46225843,
+      "title": "HTTP load generator, inspired by rakyll/hey with TUI animation",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://github.com/hatoo/oha"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "LopRabbit"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Mosquitoes found in Iceland for first time as climate crisis warms country"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://www.theguardian.com/environment/2025/oct/21/mosquitoes-found-iceland-first-time-climate-crisis-warms-country"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_LopRabbit",
+        "story_46225835"
+      ],
+      "author": "LopRabbit",
+      "children": [
+        46227598
+      ],
+      "created_at": "2025-12-10T23:57:54Z",
+      "created_at_i": 1765411074,
+      "num_comments": 1,
+      "objectID": "46225835",
+      "points": 3,
+      "story_id": 46225835,
+      "title": "Mosquitoes found in Iceland for first time as climate crisis warms country",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://www.theguardian.com/environment/2025/oct/21/mosquitoes-found-iceland-first-time-climate-crisis-warms-country"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "vanburen"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "After years of resisting it, SpaceX now plans to go public. Why?"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://arstechnica.com/space/2025/12/after-years-of-resisting-it-spacex-now-plans-to-go-public-why/"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_vanburen",
+        "story_46225827"
+      ],
+      "author": "vanburen",
+      "children": [
+        46226682,
+        46225868
+      ],
+      "created_at": "2025-12-10T23:57:22Z",
+      "created_at_i": 1765411042,
+      "num_comments": 2,
+      "objectID": "46225827",
+      "points": 10,
+      "story_id": 46225827,
+      "title": "After years of resisting it, SpaceX now plans to go public. Why?",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://arstechnica.com/space/2025/12/after-years-of-resisting-it-spacex-now-plans-to-go-public-why/"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "mattglossop"
+        },
+        "story_text": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "I'm building a holistic financial guidance platform and getting mixed signals about how people actually want to interact with AI.<p>We decided not to use AI to build the custom investment portfolios. We use deterministic algorithms because we need control and predictability. A hallucination in a portfolio allocation is a non-starter for us.<p>The app shows users our underlying estimates and gives context for the math. We only use GenAI to generate the text explaining why the portfolio fits them.<p>Here is the weird part.<p>We're seeing a trust gap. Users find the transparent, logic-based advice interesting, but they hesitate to act. Yet these same users tell us they often ask ChatGPT for financial advice, even while admitting they know they should be skeptical of it.<p>It feels like people prefer a confident &quot;black box&quot; over a transparent &quot;glass box&quot; that shows its work.<p>We've tried bridging this by keeping it non-custodial (we don't touch the money) and sticking to blue-chip ETFs, but I'm trying to figure out the psychological block here.<p>Separately, we're building an agentic system to analyze user accounts and suggest specific financial planning actions like tax loss harvesting, but I'm hesitant to lean too hard into the AI label if it scares people.<p>My question for this crowd: Are you fine with AI running your money if the UX is good? Or do you genuinely prefer a traditional, transparent algorithmic approach? What would actually get you to pull the trigger on a trade?<p>(Platform is https://www.FulfilledWealth.co if you want to check the approach)"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Ask HN: Why do people trust ChatGPT with their money but not transparent algos?"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_mattglossop",
+        "story_46225583",
+        "ask_hn"
+      ],
+      "author": "mattglossop",
+      "children": [
+        46225702,
+        46226702,
+        46225851
+      ],
+      "created_at": "2025-12-10T23:33:22Z",
+      "created_at_i": 1765409602,
+      "num_comments": 6,
+      "objectID": "46225583",
+      "points": 2,
+      "story_id": 46225583,
+      "story_text": "I&#x27;m building a holistic financial guidance platform and getting mixed signals about how people actually want to interact with AI.<p>We decided not to use AI to build the custom investment portfolios. We use deterministic algorithms because we need control and predictability. A hallucination in a portfolio allocation is a non-starter for us.<p>The app shows users our underlying estimates and gives context for the math. We only use GenAI to generate the text explaining why the portfolio fits them.<p>Here is the weird part.<p>We&#x27;re seeing a trust gap. Users find the transparent, logic-based advice interesting, but they hesitate to act. Yet these same users tell us they often ask ChatGPT for financial advice, even while admitting they know they should be skeptical of it.<p>It feels like people prefer a confident &quot;black box&quot; over a transparent &quot;glass box&quot; that shows its work.<p>We&#x27;ve tried bridging this by keeping it non-custodial (we don&#x27;t touch the money) and sticking to blue-chip ETFs, but I&#x27;m trying to figure out the psychological block here.<p>Separately, we&#x27;re building an agentic system to analyze user accounts and suggest specific financial planning actions like tax loss harvesting, but I&#x27;m hesitant to lean too hard into the AI label if it scares people.<p>My question for this crowd: Are you fine with AI running your money if the UX is good? Or do you genuinely prefer a traditional, transparent algorithmic approach? What would actually get you to pull the trigger on a trade?<p>(Platform is https:&#x2F;&#x2F;www.FulfilledWealth.co if you want to check the approach)",
+      "title": "Ask HN: Why do people trust ChatGPT with their money but not transparent algos?",
+      "updated_at": "2026-03-05T23:08:52Z"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "mattglossop"
+        },
+        "story_text": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "I'm building a holistic financial guidance platform and getting mixed signals about how people actually want to interact with AI.<p>We decided not to use AI to build the custom investment portfolios. We use deterministic algorithms because we need control and predictability. A hallucination in a portfolio allocation is a non-starter for us.<p>The app shows users our underlying estimates and gives context for the math. We only use GenAI to generate the text explaining why the portfolio fits them.<p>Here is the weird part.<p>We're seeing a trust gap. Users find the transparent, logic-based advice interesting, but they hesitate to act. Yet these same users tell us they often ask ChatGPT for financial advice, even while admitting they know they should be skeptical of it.<p>It feels like people prefer a confident &quot;black box&quot; over a transparent &quot;glass box&quot; that shows its work.<p>We've tried bridging this by keeping it non-custodial (we don't touch the money) and sticking to blue-chip ETFs, but I'm trying to figure out the psychological block here.<p>Separately, we're building an agentic system to analyze user accounts and suggest specific financial planning actions like tax loss harvesting, but I'm hesitant to lean too hard into the AI label if it scares people.<p>My question for this crowd: Are you fine with AI running your money if the UX is good? Or do you genuinely prefer a traditional, transparent algorithmic approach? What would actually get you to pull the trigger on a trade?<p>(Platform is https://www.FulfilledWealth.co if you want to check the approach)"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Ask HN: Why do people trust ChatGPT with their money but not transparent algos?"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_mattglossop",
+        "story_46225567",
+        "ask_hn"
+      ],
+      "author": "mattglossop",
+      "children": [
+        46225825,
+        46225598
+      ],
+      "created_at": "2025-12-10T23:31:59Z",
+      "created_at_i": 1765409519,
+      "num_comments": 2,
+      "objectID": "46225567",
+      "points": 1,
+      "story_id": 46225567,
+      "story_text": "I&#x27;m building a holistic financial guidance platform and getting mixed signals about how people actually want to interact with AI.<p>We decided not to use AI to build the custom investment portfolios. We use deterministic algorithms because we need control and predictability. A hallucination in a portfolio allocation is a non-starter for us.<p>The app shows users our underlying estimates and gives context for the math. We only use GenAI to generate the text explaining why the portfolio fits them.<p>Here is the weird part.<p>We&#x27;re seeing a trust gap. Users find the transparent, logic-based advice interesting, but they hesitate to act. Yet these same users tell us they often ask ChatGPT for financial advice, even while admitting they know they should be skeptical of it.<p>It feels like people prefer a confident &quot;black box&quot; over a transparent &quot;glass box&quot; that shows its work.<p>We&#x27;ve tried bridging this by keeping it non-custodial (we don&#x27;t touch the money) and sticking to blue-chip ETFs, but I&#x27;m trying to figure out the psychological block here.<p>Separately, we&#x27;re building an agentic system to analyze user accounts and suggest specific financial planning actions like tax loss harvesting, but I&#x27;m hesitant to lean too hard into the AI label if it scares people.<p>My question for this crowd: Are you fine with AI running your money if the UX is good? Or do you genuinely prefer a traditional, transparent algorithmic approach? What would actually get you to pull the trigger on a trade?<p>(Platform is https:&#x2F;&#x2F;www.FulfilledWealth.co if you want to check the approach)",
+      "title": "Ask HN: Why do people trust ChatGPT with their money but not transparent algos?",
+      "updated_at": "2026-03-05T23:08:52Z"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "fiatjaf"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Nature's many attempts to evolve a Nostr"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://newsletter.squishy.computer/p/natures-many-attempts-to-evolve-a"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_fiatjaf",
+        "story_46225803"
+      ],
+      "author": "fiatjaf",
+      "children": [
+        46283234,
+        46282183,
+        46282219,
+        46284092,
+        46283901,
+        46282960,
+        46283358,
+        46282964,
+        46282601,
+        46286545,
+        46295634,
+        46283371,
+        46282790,
+        46282121,
+        46283746,
+        46288412,
+        46282407,
+        46286650,
+        46282678,
+        46284944,
+        46282989,
+        46285875,
+        46285419,
+        46283894,
+        46284080
+      ],
+      "created_at": "2025-12-10T23:54:34Z",
+      "created_at_i": 1765410874,
+      "num_comments": 170,
+      "objectID": "46225803",
+      "points": 204,
+      "story_id": 46225803,
+      "title": "Nature's many attempts to evolve a Nostr",
+      "updated_at": "2026-05-07T21:22:05Z",
+      "url": "https://newsletter.squishy.computer/p/natures-many-attempts-to-evolve-a"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "bookofjoe"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Scientists Uncover Why the World's Most Common Heart Drug Causes Muscle Pain"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://scitechdaily.com/scientists-finally-uncover-why-the-worlds-most-common-heart-drug-causes-muscle-pain/"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_bookofjoe",
+        "story_46225738"
+      ],
+      "author": "bookofjoe",
+      "created_at": "2025-12-10T23:48:20Z",
+      "created_at_i": 1765410500,
+      "num_comments": 0,
+      "objectID": "46225738",
+      "points": 3,
+      "story_id": 46225738,
+      "title": "Scientists Uncover Why the World's Most Common Heart Drug Causes Muscle Pain",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://scitechdaily.com/scientists-finally-uncover-why-the-worlds-most-common-heart-drug-causes-muscle-pain/"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "JumpCrisscross"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Disguised and in Danger: How a Nobel Peace Prize Winner Escaped Venezuela"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://www.wsj.com/world/americas/disguised-and-in-danger-how-a-nobel-peace-prize-winner-escaped-venezuela-8146dc9d"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_JumpCrisscross",
+        "story_46225712"
+      ],
+      "author": "JumpCrisscross",
+      "children": [
+        46225957,
+        46228537
+      ],
+      "created_at": "2025-12-10T23:45:58Z",
+      "created_at_i": 1765410358,
+      "num_comments": 4,
+      "objectID": "46225712",
+      "points": 14,
+      "story_id": 46225712,
+      "title": "Disguised and in Danger: How a Nobel Peace Prize Winner Escaped Venezuela",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://www.wsj.com/world/americas/disguised-and-in-danger-how-a-nobel-peace-prize-winner-escaped-venezuela-8146dc9d"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "quadVision"
+        },
+        "story_text": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Hello!<p>I'd like to introduce my latest project, MakeSocialBots.\nAs you can probably guess by it's name, it allows you to create bots on social media platforms like Twitter, Tumblr and Bluesky. :D<p>A &quot;little&quot; backstory: I am a big fan of RWBY and I made a little bot for posting a post of my favorite character (Penny Polendina) on Twitter every day. It was nothing fancy, just a little Rust application running on my server. Eventually I realized that I could turn this into a full webapp that my friends could use too to create their own bots since the most popular alternative is in my opinion difficult to start with and so after 3 months, I've finally finished it and I even added a lot more features than what I originally planned.\nIt can now \n- Post to Tumblr and Bluesky in addition to Twitter\n- Make dynamic posts using variables\n- Support scheduled posting on specific days and times (e.g., only on Mondays at 8 pm)\n- Store images and videos.\nIt uses the platform's official API so the risk of getting banned is practically zero.<p>I chose Next.js as my website's framework (dw it uses the patched version :D) since I already had experience with it and I really liked coding with it.\nFor the actual posting, a JavaScript file periodically looks up the MySQL database for accounts that want to post via Prisma and pushes those accounts into a Redis job queue. Then, a Rust application handles all the posting.<p>Please try it out and let me know what you all think of it. I'd appreciate all feedbacks!"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "Show HN: I made a social media bot maker"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://makesocialbots.com"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_quadVision",
+        "story_46225673",
+        "show_hn"
+      ],
+      "author": "quadVision",
+      "children": [
+        46225721,
+        46227604
+      ],
+      "created_at": "2025-12-10T23:42:30Z",
+      "created_at_i": 1765410150,
+      "num_comments": 3,
+      "objectID": "46225673",
+      "points": 2,
+      "story_id": 46225673,
+      "story_text": "Hello!<p>I&#x27;d like to introduce my latest project, MakeSocialBots.\nAs you can probably guess by it&#x27;s name, it allows you to create bots on social media platforms like Twitter, Tumblr and Bluesky. :D<p>A &quot;little&quot; backstory: I am a big fan of RWBY and I made a little bot for posting a post of my favorite character (Penny Polendina) on Twitter every day. It was nothing fancy, just a little Rust application running on my server. Eventually I realized that I could turn this into a full webapp that my friends could use too to create their own bots since the most popular alternative is in my opinion difficult to start with and so after 3 months, I&#x27;ve finally finished it and I even added a lot more features than what I originally planned.\nIt can now \n- Post to Tumblr and Bluesky in addition to Twitter\n- Make dynamic posts using variables\n- Support scheduled posting on specific days and times (e.g., only on Mondays at 8 pm)\n- Store images and videos.\nIt uses the platform&#x27;s official API so the risk of getting banned is practically zero.<p>I chose Next.js as my website&#x27;s framework (dw it uses the patched version :D) since I already had experience with it and I really liked coding with it.\nFor the actual posting, a JavaScript file periodically looks up the MySQL database for accounts that want to post via Prisma and pushes those accounts into a Redis job queue. Then, a Rust application handles all the posting.<p>Please try it out and let me know what you all think of it. I&#x27;d appreciate all feedbacks!",
+      "title": "Show HN: I made a social media bot maker",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://makesocialbots.com"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "PaulHoule"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "The Logic of Cue"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://cuelang.org/docs/concept/the-logic-of-cue/"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_PaulHoule",
+        "story_46225672"
+      ],
+      "author": "PaulHoule",
+      "created_at": "2025-12-10T23:42:25Z",
+      "created_at_i": 1765410145,
+      "num_comments": 0,
+      "objectID": "46225672",
+      "points": 4,
+      "story_id": 46225672,
+      "title": "The Logic of Cue",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://cuelang.org/docs/concept/the-logic-of-cue/"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "coloneltcb"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "The Seven-Minute Visit Cannot Understand a Human Body"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://markatwood.substack.com/p/the-seven-minute-visit-cannot-understand"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_coloneltcb",
+        "story_46225655"
+      ],
+      "author": "coloneltcb",
+      "created_at": "2025-12-10T23:40:46Z",
+      "created_at_i": 1765410046,
+      "num_comments": 0,
+      "objectID": "46225655",
+      "points": 2,
+      "story_id": 46225655,
+      "title": "The Seven-Minute Visit Cannot Understand a Human Body",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://markatwood.substack.com/p/the-seven-minute-visit-cannot-understand"
+    },
+    {
+      "_highlightResult": {
+        "author": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "mgrayson"
+        },
+        "title": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "AI Is Breakin' the Law"
+        },
+        "url": {
+          "matchLevel": "none",
+          "matchedWords": [],
+          "value": "https://buildcognitiveresonance.substack.com/p/ai-is-breakin-the-law"
+        }
+      },
+      "_tags": [
+        "story",
+        "author_mgrayson",
+        "story_46225647"
+      ],
+      "author": "mgrayson",
+      "created_at": "2025-12-10T23:39:57Z",
+      "created_at_i": 1765409997,
+      "num_comments": 0,
+      "objectID": "46225647",
+      "points": 2,
+      "story_id": 46225647,
+      "title": "AI Is Breakin' the Law",
+      "updated_at": "2026-03-05T23:08:52Z",
+      "url": "https://buildcognitiveresonance.substack.com/p/ai-is-breakin-the-law"
+    }
+  ],
+  "hitsPerPage": 50,
+  "nbHits": 12,
+  "nbPages": 20,
+  "page": 0,
+  "params": "tags=story&numericFilters=created_at_i%3E%3D1765324800%2Ccreated_at_i%3C1765411200&hitsPerPage=50&advancedSyntax=true&analyticsTags=backend",
+  "processingTimeMS": 4,
+  "processingTimingsMS": {
+    "_request": {
+      "roundTrip": 20
+    },
+    "afterFetch": {
+      "format": {
+        "highlighting": 1,
+        "total": 1
+      },
+      "merge": {
+        "mergeLoop": {
+          "prepareNextHit": 1,
+          "total": 1
+        },
+        "total": 2
+      },
+      "total": 2
+    },
+    "fetch": {
+      "total": 1
+    },
+    "total": 4
+  },
+  "query": "",
+  "serverTimeMS": 6
+}

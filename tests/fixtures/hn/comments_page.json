@@ -1,0 +1,241 @@
+{
+  "exhaustive": {
+    "nbHits": true,
+    "typo": true
+  },
+  "exhaustiveNbHits": true,
+  "exhaustiveTypo": true,
+  "hits": [
+    {
+      "objectID": "46213172",
+      "story_id": 46205632,
+      "created_at": "2025-12-10T01:59:35Z",
+      "created_at_i": 1765331975,
+      "author": "eek2121"
+    },
+    {
+      "objectID": "46213171",
+      "story_id": 46197930,
+      "created_at": "2025-12-10T01:59:31Z",
+      "created_at_i": 1765331971,
+      "author": "kderbyma"
+    },
+    {
+      "objectID": "46213170",
+      "story_id": 46207505,
+      "created_at": "2025-12-10T01:59:28Z",
+      "created_at_i": 1765331968,
+      "author": "threethirtytwo"
+    },
+    {
+      "objectID": "46213169",
+      "story_id": 46205724,
+      "created_at": "2025-12-10T01:59:18Z",
+      "created_at_i": 1765331958,
+      "author": "cheschire"
+    },
+    {
+      "objectID": "46213168",
+      "story_id": 46208773,
+      "created_at": "2025-12-10T01:59:17Z",
+      "created_at_i": 1765331957,
+      "author": "ghaff"
+    },
+    {
+      "objectID": "46213167",
+      "story_id": 46205632,
+      "created_at": "2025-12-10T01:59:16Z",
+      "created_at_i": 1765331956,
+      "author": "LocalH"
+    },
+    {
+      "objectID": "46213166",
+      "story_id": 46205493,
+      "created_at": "2025-12-10T01:59:07Z",
+      "created_at_i": 1765331947,
+      "author": "vivzkestrel"
+    },
+    {
+      "objectID": "46213165",
+      "story_id": 46196688,
+      "created_at": "2025-12-10T01:58:51Z",
+      "created_at_i": 1765331931,
+      "author": "crazygringo"
+    },
+    {
+      "objectID": "46213164",
+      "story_id": 46206277,
+      "created_at": "2025-12-10T01:58:37Z",
+      "created_at_i": 1765331917,
+      "author": "javascriptfan69"
+    },
+    {
+      "objectID": "46213163",
+      "story_id": 46213162,
+      "created_at": "2025-12-10T01:58:25Z",
+      "created_at_i": 1765331905,
+      "author": "wmlive"
+    },
+    {
+      "objectID": "46213158",
+      "story_id": 46205307,
+      "created_at": "2025-12-10T01:56:46Z",
+      "created_at_i": 1765331806,
+      "author": "gus_massa"
+    },
+    {
+      "objectID": "46213156",
+      "story_id": 46206277,
+      "created_at": "2025-12-10T01:56:07Z",
+      "created_at_i": 1765331767,
+      "author": "rayiner"
+    },
+    {
+      "objectID": "46213155",
+      "story_id": 46211994,
+      "created_at": "2025-12-10T01:55:48Z",
+      "created_at_i": 1765331748,
+      "author": "redbluered"
+    },
+    {
+      "objectID": "46213154",
+      "story_id": 46208773,
+      "created_at": "2025-12-10T01:55:37Z",
+      "created_at_i": 1765331737,
+      "author": "moralestapia"
+    },
+    {
+      "objectID": "46213153",
+      "story_id": 46114440,
+      "created_at": "2025-12-10T01:55:36Z",
+      "created_at_i": 1765331736,
+      "author": "QuaternionsBhop"
+    },
+    {
+      "objectID": "46213152",
+      "story_id": 46205661,
+      "created_at": "2025-12-10T01:55:20Z",
+      "created_at_i": 1765331720,
+      "author": "ls-a"
+    },
+    {
+      "objectID": "46213151",
+      "story_id": 46208962,
+      "created_at": "2025-12-10T01:55:13Z",
+      "created_at_i": 1765331713,
+      "author": "Ayesh"
+    },
+    {
+      "objectID": "46213150",
+      "story_id": 46199723,
+      "created_at": "2025-12-10T01:55:07Z",
+      "created_at_i": 1765331707,
+      "author": "hnfong"
+    },
+    {
+      "objectID": "46213149",
+      "story_id": 46207505,
+      "created_at": "2025-12-10T01:55:03Z",
+      "created_at_i": 1765331703,
+      "author": "gerdesj"
+    },
+    {
+      "objectID": "46213148",
+      "story_id": 46206277,
+      "created_at": "2025-12-10T01:54:53Z",
+      "created_at_i": 1765331693,
+      "author": "gjrq"
+    },
+    {
+      "objectID": "46213147",
+      "story_id": 46205724,
+      "created_at": "2025-12-10T01:54:36Z",
+      "created_at_i": 1765331676,
+      "author": "fn-mote"
+    },
+    {
+      "objectID": "46213145",
+      "story_id": 46212985,
+      "created_at": "2025-12-10T01:54:08Z",
+      "created_at_i": 1765331648,
+      "author": "WheelsAtLarge"
+    },
+    {
+      "objectID": "46213143",
+      "story_id": 46213142,
+      "created_at": "2025-12-10T01:53:57Z",
+      "created_at_i": 1765331637,
+      "author": "changxu"
+    },
+    {
+      "objectID": "46213141",
+      "story_id": 46205632,
+      "created_at": "2025-12-10T01:53:53Z",
+      "created_at_i": 1765331633,
+      "author": "outloudvi"
+    },
+    {
+      "objectID": "46213140",
+      "story_id": 46206737,
+      "created_at": "2025-12-10T01:53:41Z",
+      "created_at_i": 1765331621,
+      "author": "lisdexan"
+    },
+    {
+      "objectID": "46213139",
+      "story_id": 46209846,
+      "created_at": "2025-12-10T01:53:26Z",
+      "created_at_i": 1765331606,
+      "author": "eagleinparadise"
+    },
+    {
+      "objectID": "46213138",
+      "story_id": 46202921,
+      "created_at": "2025-12-10T01:53:13Z",
+      "created_at_i": 1765331593,
+      "author": "freetime2"
+    },
+    {
+      "objectID": "46213137",
+      "story_id": 46206277,
+      "created_at": "2025-12-10T01:52:33Z",
+      "created_at_i": 1765331553,
+      "author": "seanmcdirmid"
+    },
+    {
+      "objectID": "46213136",
+      "story_id": 46205724,
+      "created_at": "2025-12-10T01:52:31Z",
+      "created_at_i": 1765331551,
+      "author": "bigyabai"
+    },
+    {
+      "objectID": "46213135",
+      "story_id": 46208348,
+      "created_at": "2025-12-10T01:52:19Z",
+      "created_at_i": 1765331539,
+      "author": "deminature"
+    }
+  ],
+  "hitsPerPage": 30,
+  "nbHits": 30,
+  "nbPages": 24,
+  "page": 0,
+  "params": "tags=comment&numericFilters=created_at_i%3E%3D1765324800%2Ccreated_at_i%3C1765332000&hitsPerPage=30&advancedSyntax=true&analyticsTags=backend",
+  "processingTimeMS": 1,
+  "processingTimingsMS": {
+    "_request": {
+      "queue": 66,
+      "roundTrip": 15
+    },
+    "afterFetch": {
+      "format": {
+        "highlighting": 1,
+        "total": 1
+      }
+    },
+    "total": 1
+  },
+  "query": "",
+  "serverTimeMS": 68
+}

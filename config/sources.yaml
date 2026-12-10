@@ -1,0 +1,4 @@
+hn: {enabled: true, min_points: 20, min_comments: 10}
+ghsa: {enabled: true, ecosystems: [pip, npm], severities: [high, critical]}
+github: {enabled: false}
+slack: {course_channel: "", security_channel: ""}
