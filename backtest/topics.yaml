@@ -4,9 +4,10 @@
 #   name             topic name; keyword clustering creates a topic with exactly this name
 #   label            positive | weak | decoy | perennial
 #   keywords         matched against item titles, case-insensitive, whole words only
-#                    (src/radar/scout/backtest.py `matcher`). The longest matching keyword
-#                    wins; a tie goes to the earlier entry. Entries are ordered weak, decoys,
-#                    perennials, then positives, so ties go against the positives (conservative)
+#                    (src/radar/scout/backtest.py `matcher`). Perennials are a fallback,
+#                    used only when no other entry matches. Otherwise the longest matching
+#                    keyword wins and a tie goes to the earlier entry; entries are ordered weak,
+#                    decoys, perennials, then positives, so ties go against the positives
 #   type             optional topic type (framework_tool, technique, model_release, concept, news)
 #   hype_date        date the topic took off, copied from spec §7 (hype_date_source: spec; not
 #                    independently verified); null where the spec gives none
@@ -188,7 +189,8 @@
 - name: OpenAI Agents SDK
   label: positive
   type: framework_tool
-  keywords: [OpenAI Agents SDK, Agents SDK]
+  # Must name OpenAI: "Microsoft 365 Agents SDK" and others are different products.
+  keywords: [OpenAI Agents SDK, OpenAI Agents-SDK, openai-agents]
   hype_date: 2025-03-11
   hype_date_source: spec
   mainstream_date: null

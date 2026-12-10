@@ -104,6 +104,15 @@ def test_keyword_cluster_prefers_the_longest_keyword_with_the_real_topics(db):
         "uv: Unified Python packaging": "uv",
         "Claude Code is now generally available": "Claude Code",
         "Python 3.13 released": "Python",
+        # Perennials are a fallback: any other matching entry wins, however short its keyword.
+        "Jev for Python developers": "Jev",
+        "Jev Docker image": "Jev",
+        "PQC in Python": "NIST post-quantum standards",
+        "RAG for ChatGPT": "RAG",
+        "Kubernetes MCP server": "MCP",
+        "A JavaScript MCP server": "MCP",
+        "Microsoft 365 Agents SDK": None,  # not OpenAI's
+        "OpenAI Agents SDK is out": "OpenAI Agents SDK",
     }
     ids = {t: _story(db, run_id, str(i), t) for i, t in enumerate(titles)}
     db.commit()
@@ -411,6 +420,34 @@ def _two_windows(db):
              "metrics": second}]
 
 
+def test_lead_rows_flag_unreliable_mainstream_dates(db, tmp_path):
+    """Lead rows show how many mainstream dates carry the "article new" flag."""
+    entries = [
+        {"name": "MCP", "label": "positive", "keywords": ["MCP"], "hype_date": D[0],
+         "mainstream_date": D[0] + timedelta(days=20), "mainstream_reason": "article new",
+         "our_first_item": None},
+        {"name": "GraphRAG", "label": "positive", "keywords": ["GraphRAG"], "hype_date": D[0],
+         "mainstream_date": D[0] + timedelta(days=5), "mainstream_reason": None,
+         "our_first_item": None},
+    ]
+    _scores(db, D[0], ["MCP", "GraphRAG"])
+    m = backtest.evaluate(db, entries)
+    assert (m["median_lead_days"], m["lead_n"], m["lead_unreliable"]) == (12.5, 2, 1)
+    results = [{"name": "w1", "start": D[0], "end": D[0], "schema": "bt_w1", "metrics": m}]
+    agg = backtest.aggregate(results)
+    assert (agg["lead_n"], agg["lead_unreliable"]) == (2, 1)
+
+    one, pooled = tmp_path / "one.md", tmp_path / "all.md"
+    backtest.write_report(m, [], one)
+    backtest.write_aggregate_report(agg, results, pooled)
+
+    for path in (one, pooled):
+        text = path.read_text()
+        assert "| median lead vs mainstream (days) | 12.500 | 2 (1 unreliable) |" in text
+        assert "| median lead >= 14 days before mainstream | 12.500 | 2 (1 unreliable) | FAIL |" \
+            in text
+
+
 def test_aggregate_pools_windows(db, tmp_path):
     results = _two_windows(db)
 
@@ -562,6 +599,11 @@ def test_topics_yaml_has_every_spec_topic_with_safe_keywords():
     assert not match["uv"].search("UV index forecast for Toronto")
     assert match["MCP"].search("Show HN: an MCP server for Postgres")
     assert not match["MCP"].search("MCP-1 protein study")
+    agents = match["OpenAI Agents SDK"]
+    assert agents.search("OpenAI Agents SDK") and agents.search("pip install openai-agents")
+    assert not agents.search("Microsoft 365 Agents SDK")
+    assert not any(k.lower() == "agents sdk"
+                   for t in topics for k in t["keywords"])  # never bare
 
 
 # --- CLI -------------------------------------------------------------------------------------

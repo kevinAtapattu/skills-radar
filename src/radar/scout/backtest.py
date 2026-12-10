@@ -79,24 +79,26 @@ def keyword_cluster(con, run_id: int, as_of: date, topics: list[dict],
     """Assign candidate items to the labelled topic with the longest keyword in their title.
 
     No LLM. Candidates are the same as for `cluster.cluster` (HN thresholds by `as_of`).
-    The longest matching keyword wins, so "vibe coding with Claude Code" is not taken by a
-    shorter, more general keyword; ties go to the earlier entry in `topics`. Candidates
+    Perennials are a fallback: they win only when no other entry matches ("Jev for Python
+    developers" is Jev). Otherwise the longest matching keyword wins, so "Graph RAG with
+    Neo4j" is not taken by "RAG"; ties go to the earlier entry in `topics`. Candidates
     matching nothing are recorded with no topic, like non-tech items. A topic is created on
     its first match, with kind `course`, the entry's optional `type`, and the largest
     `prior_fn([keyword], as_of)` over its keywords (a sum would count shared stories twice).
     Commits. Returns counts like `cluster.cluster`.
     """
-    keywords = [(len(kw), -i, entry, matcher([kw]))
+    # Sort key: (not a perennial, keyword length, earlier in the yaml); the max wins.
+    keywords = [((entry["label"] != "perennial", len(kw), -i), entry, matcher([kw]))
                 for i, entry in enumerate(topics) for kw in entry["keywords"]]
     ids = {r["name"]: r["topic_id"] for r in con.execute("select topic_id, name from topics")}
     counts = {"assigned": 0, "created": 0, "dropped": 0, "unassigned": 0}
     for item in candidates(con, run_id, as_of):
         title = plain(item["title"])
-        best = max(((length, order, entry) for length, order, entry, pattern in keywords
-                    if pattern.search(title)), key=lambda m: m[:2], default=None)
+        best = max(((rank, entry) for rank, entry, pattern in keywords if pattern.search(title)),
+                   key=lambda m: m[0], default=None)
         topic_id = None
         if best is not None:
-            entry = best[2]
+            entry = best[1]
             topic_id = ids.get(entry["name"])
             if topic_id is None:
                 prior = max(prior_fn([kw], as_of) for kw in entry["keywords"])
@@ -246,6 +248,12 @@ def _topic_ids(entry: dict, topics: list[dict]) -> set[int]:
             if any(pattern.search(n) for n in [t["name"], *(t["aliases"] or [])])}
 
 
+def _unreliable_leads(rows: list[dict]) -> int:
+    """How many of the leads vs mainstream in `rows` use an "article new" mainstream date."""
+    return sum(1 for r in rows
+               if r["lead_days"] is not None and r.get("mainstream_reason") == "article new")
+
+
 def _status(label: str, hype: date | None, in_window: bool, hit: bool | None,
             mainstream: date | None) -> str | None:
     if label != "positive":
@@ -305,6 +313,7 @@ def evaluate(con, topics: list[dict], k: int = 5) -> dict:
     scored = [r for r in rows if r["hit"] is not None]
     leads = [r["lead_days"] for r in scored if r["lead_days"] is not None]
     ours = [r["lead_vs_ours"] for r in scored if r["lead_vs_ours"] is not None]
+    unreliable = _unreliable_leads(scored)
 
     # Weak position: days on which a weak topic ranks above every in-window positive.
     weak_days = None
@@ -336,6 +345,7 @@ def evaluate(con, topics: list[dict], k: int = 5) -> dict:
                                           if r["status"] == "hit (no mainstream bound)"],
         "median_lead_days": _median(leads),
         "lead_n": len(leads),
+        "lead_unreliable": unreliable,
         "median_lead_vs_ours": _median(ours),
         "lead_vs_ours_n": len(ours),
         "decoy_days_in_top_k": {r["name"]: r["days_in_top_k"] for r in rows
@@ -384,6 +394,7 @@ def aggregate(results: list[dict]) -> dict:
                                           if row["status"] == "hit (no mainstream bound)"],
         "median_lead_days": _median(leads),
         "lead_n": len(leads),
+        "lead_unreliable": _unreliable_leads(scored),
         "median_lead_vs_ours": _median(ours),
         "lead_vs_ours_n": len(ours),
         "decoy_days_in_top_k": pooled("decoy_days_in_top_k"),
@@ -420,13 +431,18 @@ def _result(ok: bool | None) -> str:
     return "n/a" if ok is None else "PASS" if ok else "FAIL"
 
 
+def _lead_n(m: dict) -> str:
+    """n for the lead vs mainstream, with how many of those dates are unreliable."""
+    return f"{m['lead_n']} ({m['lead_unreliable']} unreliable)"
+
+
 def _metrics_table(m: dict) -> list[str]:
     k = m["k"]
     return _table(["metric", "value", "n"], [
         [f"recall@{k}", m["recall_at_k"], m["recall_n"]],
         ["hits with no mainstream bound", m["hits_without_mainstream_bound"],
          len(m["hits_without_mainstream_bound"])],
-        ["median lead vs mainstream (days)", m["median_lead_days"], m["lead_n"]],
+        ["median lead vs mainstream (days)", m["median_lead_days"], _lead_n(m)],
         ["median lead vs our first item (days)", m["median_lead_vs_ours"], m["lead_vs_ours_n"]],
         ["weak days ranked above every positive", m["weak_days_above_positives"], m["weak_n"]],
         *[[f"decoy days in top {k}: {n}", v, m["days"]]
@@ -444,7 +460,7 @@ def _pass_bar(m: dict, keyword_mode: bool) -> list[str]:
     rows = [
         [f"recall@{k} >= 60%", recall, m["recall_n"],
          _result(None if recall is None else recall >= 0.6)],
-        ["median lead >= 14 days before mainstream", lead, m["lead_n"],
+        ["median lead >= 14 days before mainstream", lead, _lead_n(m),
          _result(None if lead is None else lead >= 14)],
         [f"perennial days in top {k} = 0", sum(perennials.values()), m["days"],
          _result(sum(perennials.values()) == 0)],
