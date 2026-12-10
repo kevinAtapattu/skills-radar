@@ -163,12 +163,15 @@ def _series(signals: list[dict], as_of: date) -> tuple[list[int], set[str]]:
 
 def score_topics(con, run_id: int, as_of: date,
                  coverage_fn: Callable[[dict, date], tuple[str, list]] = lambda t, d: ("none", []),
-                 cfg: dict | None = None) -> int:
+                 cfg: dict | None = None, catalog_source: str | None = None,
+                 catalog_snapshot: str | None = None) -> int:
     """Write this run's `topic_scores` from `topic_signals` and return the number of rows.
 
     Scores course topics with at least `min_items` items from `min_authors` distinct author
     hashes in days 0-2. `coverage_fn(topic_row, as_of)` returns (`covered`|`partial`|`none`,
-    matching catalog items). Rows already written for `run_id` are replaced. Commits.
+    matching catalog items). `catalog_source` (`curator`, `csv`, or None when coverage was
+    not checked) and `catalog_snapshot` (the CSV's date) are stored in every breakdown.
+    Rows already written for `run_id` are replaced. Commits.
     """
     cfg = _cfg(cfg)
     end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
@@ -239,6 +242,8 @@ def score_topics(con, run_id: int, as_of: date,
             "evidence": evidence,
             "stage_inputs": stage_in,
             "coverage_items": [_jsonable(c) for c in coverage_items],
+            "catalog_source": catalog_source,
+            "catalog_snapshot": catalog_snapshot,
         }
         con.execute(_INSERT, {
             "run_id": run_id, "topic_id": tid, "as_of": as_of, "priority": priority,

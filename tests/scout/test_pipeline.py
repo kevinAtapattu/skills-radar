@@ -13,6 +13,7 @@ import pytest
 
 from radar.scout import cli, pipeline
 from radar.scout import cluster as cluster_mod
+from radar.scout.catalog import CatalogError, CatalogItem
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 AS_OF = date(2025, 12, 10)  # the stories in hn/stories_page.json were posted that day
@@ -85,9 +86,13 @@ class FakeLLM:
 
 
 @pytest.fixture(autouse=True)
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
     monkeypatch.setenv("AUTHOR_SALT", "test-salt")
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    # No Curator and no CSV snapshot unless a test sets one, whatever this machine has.
+    for name in ("CURATOR_URL", "CURATOR_ACCESS_KEY", "CURATOR_SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CATALOG_CSV", str(tmp_path / "no_catalog.csv"))
 
 
 def counts(db):
@@ -122,6 +127,94 @@ def test_run_end_to_end_with_fixtures(db, monkeypatch):
     n = db.execute("select run_id, count(*) as n from topic_scores group by run_id"
                    " order by run_id").fetchall()
     assert [r["n"] for r in n] == [1, 1]
+
+
+# --- catalog coverage (SKILLS-133090) ------------------------------------------------------
+
+class FakeCatalog:
+    """A catalog with one course whose skill is the fixture topic, or one that is down."""
+    source, snapshot = "csv", "2026-04-02"
+
+    def __init__(self, down=False, undated=()):
+        self.down = down
+        self.terms = []
+        self.undated_items = set(undated)
+
+    def search(self, term):
+        self.terms.append(term)
+        if self.down:
+            raise CatalogError("curator unreachable")
+        return [CatalogItem("Nostr 101", ["Nostr Relays"], "", date(2025, 1, 1), "course")]
+
+
+def _score_row(db, run_id):
+    return db.execute("select coverage, labels, breakdown from topic_scores"
+                      " where run_id = %s", (run_id,)).fetchone()
+
+
+def test_run_scores_coverage_with_the_catalog(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+    cat = FakeCatalog()
+
+    run_id = pipeline.run(db, AS_OF, client=client, catalog_fn=lambda c: cat)
+
+    row = _score_row(db, run_id)
+    assert cat.terms == ["Nostr Relays"]  # the display name, as Curator's q needs it
+    assert row["coverage"] == "covered" and "already covered" in row["labels"]
+    assert row["breakdown"]["relevance"]["gap"] == 0.1
+    assert row["breakdown"]["coverage_items"][0]["name"] == "Nostr 101"
+    assert (row["breakdown"]["catalog_source"], row["breakdown"]["catalog_snapshot"]) == (
+        "csv", "2026-04-02")
+    assert "catalog_undated" not in row["breakdown"]
+
+
+def test_run_records_undated_catalog_items(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+    cat = FakeCatalog(undated=["Untimed Workshop", "Odd Dates Lab"])
+
+    run_id = pipeline.run(db, AS_OF, client=client, catalog_fn=lambda c: cat)
+
+    assert _score_row(db, run_id)["breakdown"]["catalog_undated"] == 2
+
+
+def test_run_without_any_catalog_records_coverage_not_checked(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+
+    run_id = pipeline.run(db, AS_OF, client=client)  # no Curator variables, no CSV file
+
+    row = _score_row(db, run_id)
+    assert row["coverage"] == "none"
+    assert row["breakdown"]["catalog_source"] is None
+    assert row["breakdown"]["catalog_snapshot"] is None
+
+
+def test_run_uses_the_csv_snapshot_from_env(db, monkeypatch):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    monkeypatch.setenv("CATALOG_CSV", str(FIXTURES / "catalog" / "catalog_sample.csv"))
+    client, _ = mock_client()
+
+    run_id = pipeline.run(db, AS_OF, client=client)
+
+    row = _score_row(db, run_id)
+    assert row["coverage"] == "none"  # the invented catalog has nothing on Nostr
+    assert row["breakdown"]["catalog_source"] == "csv"
+
+
+def test_catalog_error_falls_back_to_no_coverage_with_one_warning(db, monkeypatch, caplog):
+    monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
+    client, _ = mock_client()
+
+    run_id = pipeline.run(db, AS_OF, client=client, catalog_fn=lambda c: FakeCatalog(down=True))
+
+    row = _score_row(db, run_id)
+    assert row["coverage"] == "none" and row["breakdown"]["catalog_source"] is None
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "curator unreachable" in warnings[0].getMessage()
+    run = db.execute("select finished_at from runs where run_id = %s", (run_id,)).fetchone()
+    assert run["finished_at"] is not None
 
 
 def test_live_run_collects_two_days_and_backtest_one(db):

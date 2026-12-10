@@ -11,6 +11,7 @@ import httpx
 import psycopg
 import pytest
 import yaml
+from psycopg.types.json import Jsonb
 
 from radar.common.db import connect
 from radar.scout import backtest, cli
@@ -428,10 +429,61 @@ def test_report_has_counts_n_caveat_and_coverage_note(db, tmp_path):
     assert "| 1 | MCP | 0.500 |" in text
 
     metrics |= {"jev_bar": False, "jev_bar_days": [date(2026, 9, 15), date(2026, 9, 19)]}
-    backtest.write_report(metrics, top, path, coverage_checked=True)
+    backtest.write_report(metrics, top, path, catalog=["curator", "curator"])
     text = path.read_text()
     assert "Catalog coverage not checked" not in text and CAVEAT not in text
+    assert "> **Catalog: curator**" in text
     assert "| Jev in top 5 on any day 2026-09-15..2026-09-19 | – | – | FAIL |" in text
+
+
+def _breakdown_scores(db, day, source, snapshot=None, undated=None):
+    run_id = _scores(db, day, [f"t{day}"])
+    breakdown = {"catalog_source": source, "catalog_snapshot": snapshot}
+    if undated:
+        breakdown["catalog_undated"] = undated
+    db.execute("update topic_scores set breakdown = %s where run_id = %s",
+               (Jsonb(breakdown), run_id))
+    db.commit()
+
+
+def test_catalog_days_reads_each_days_latest_run(db):
+    _breakdown_scores(db, D[0], "csv", "2026-04-02")
+    _breakdown_scores(db, D[1], None)
+    _breakdown_scores(db, D[1], "curator")  # a re-run of the day replaces the earlier one
+    _breakdown_scores(db, D[2], None)
+    _breakdown_scores(db, D[3], "curator", undated=2)
+    start_run(db, D[4], "backtest")  # a day with nothing scored is not counted
+
+    assert backtest.catalog_days(db) == ["csv snapshot 2026-04-02", "curator", None,
+                                         "curator (2 items without a release date)"]
+
+
+def test_report_names_the_catalog_and_days_not_checked(db, tmp_path):
+    metrics = backtest.evaluate(db, LABELLED)
+    path = tmp_path / "r.md"
+
+    backtest.write_report(metrics, [], path,
+                          catalog=["csv snapshot 2026-04-02", None, "csv snapshot 2026-04-02"])
+
+    text = path.read_text()
+    assert "Catalog coverage not checked" not in text
+    assert "> **Catalog: csv snapshot 2026-04-02**" in text
+    assert "not checked on 1 of 3 scored days" in text
+    assert "2020-11-19" in text  # says how undated items are treated
+    assert "reflects today's catalog" not in text
+    for unchecked in (None, [], [None, None]):
+        backtest.write_report(metrics, [], path, catalog=unchecked)
+        assert "Catalog coverage not checked" in path.read_text()
+
+
+def test_report_says_todays_catalog_when_items_had_no_date(db, tmp_path):
+    path = tmp_path / "r.md"
+    backtest.write_report(backtest.evaluate(db, LABELLED), [], path,
+                          catalog=["curator", "curator (2 items without a release date)"])
+    text = path.read_text()
+    assert "> **Catalog: curator, curator (2 items without a release date)**" in text
+    assert "coverage reflects today's catalog" in text
+    assert "ignored on that day" not in text
 
 
 # --- aggregate over windows ----------------------------------------------------------------
@@ -512,6 +564,7 @@ def test_aggregate_pools_windows(db, tmp_path):
     backtest.write_aggregate_report(agg, results, path, keyword_mode=True)
     text = path.read_text()
     assert "Catalog coverage not checked" in text and CAVEAT in text
+    assert agg["catalog"] == []  # neither window's metrics name a catalog
     assert "| recall@2 | 1.000 | 2 |" in text
     assert "| recall@2 >= 60% | 1.000 | 2 | PASS |" in text
     assert "| undated positive (not in recall) | w1 | w2 |" in text
@@ -525,6 +578,8 @@ def test_run_all_replays_each_window_in_its_own_schema(db, tmp_path, monkeypatch
     windows = tmp_path / "windows.yaml"
     windows.write_text(yaml.safe_dump([{k: r[k] for k in ("name", "start", "end")}
                                        for r in results]))
+    results[0]["metrics"]["catalog"] = ["csv snapshot 2026-04-02", None]
+    results[1]["metrics"]["catalog"] = ["csv snapshot 2026-04-02"] * 2
     calls = []
 
     def fake(start, end, schema=None, keyword=True, topics_path=None, url=None):
@@ -537,7 +592,10 @@ def test_run_all_replays_each_window_in_its_own_schema(db, tmp_path, monkeypatch
     agg = backtest.run_all(windows, keyword=False, report_path=report)
 
     assert calls == [(D[0], D[1], "bt_w1", False), (E0, E0 + timedelta(days=1), "bt_w2", False)]
-    assert agg["recall_n"] == 2 and "| w2 |" in report.read_text()
+    text = report.read_text()
+    assert agg["recall_n"] == 2 and "| w2 |" in text
+    assert "> **Catalog: csv snapshot 2026-04-02**" in text
+    assert "not checked on 1 of 4 scored days" in text
     assert capsys.readouterr().err.count("knows how") == 2  # both windows end before 2026-07
 
 

@@ -1,0 +1,286 @@
+{
+  "catalog_items": [
+    {
+      "type": "guided_project",
+      "display_type": "Guided Project",
+      "id": 1,
+      "name": "Build Agents with Jev",
+      "code": "INV0001EN",
+      "organization": "InventedOrg",
+      "short_description": "Hands-on project with an invented framework.",
+      "long_description": "<p>Wire up a small agent.</p>",
+      "created_at": "2026-09-20T10:00:00",
+      "updated_at": "2026-09-20T10:00:00",
+      "skills": [
+        "Jev",
+        "Python"
+      ],
+      "latest_version": {
+        "id": 9001,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "2026-09-20T10:05:00"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9001,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "2026-09-20T10:05:00"
+        }
+      ]
+    },
+    {
+      "type": "course",
+      "display_type": "Course",
+      "id": 2,
+      "name": "Data Pipelines in Practice",
+      "code": "INV0002EN",
+      "organization": "InventedOrg",
+      "short_description": "Move data reliably.",
+      "long_description": "<p>Mentions Jev once, in passing.</p>",
+      "created_at": "2025-05-02T09:00:00",
+      "updated_at": "2025-05-02T09:00:00",
+      "skills": [
+        "Data Engineering"
+      ],
+      "latest_version": {
+        "id": 9002,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "2025-05-02T09:10:00"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9002,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "2025-05-02T09:10:00"
+        }
+      ]
+    },
+    {
+      "type": "course",
+      "display_type": "Course",
+      "id": 3,
+      "name": "Python for Data Science",
+      "code": "INV0003EN",
+      "organization": "InventedOrg",
+      "short_description": "Start with Python.",
+      "long_description": "<p>Invented.</p>",
+      "created_at": "2020-11-19T05:28:19",
+      "updated_at": "2020-11-19T05:28:19",
+      "skills": [
+        "Python"
+      ],
+      "latest_version": {
+        "id": 9003,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "2020-11-19T05:28:26"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9103,
+          "changelog": "Invented release",
+          "major": 2,
+          "minor": 0,
+          "published": true,
+          "version": "2.0.0",
+          "inserted_at": "2023-04-01T12:00:00"
+        },
+        {
+          "id": 9003,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "2020-11-19T05:28:26"
+        }
+      ]
+    },
+    {
+      "type": "guided_project",
+      "display_type": "Guided Project",
+      "id": 4,
+      "name": "Intro to RAG",
+      "code": "INV0004EN",
+      "organization": "InventedOrg",
+      "short_description": "Answer questions over documents.",
+      "long_description": "<p>An invented project.</p>",
+      "created_at": "2025-01-10T09:00:00",
+      "updated_at": "2025-01-10T09:00:00",
+      "skills": [
+        "Generative AI"
+      ],
+      "latest_version": {
+        "id": 9004,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "2025-01-10T09:10:00"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9004,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "2025-01-10T09:10:00"
+        }
+      ]
+    },
+    {
+      "type": "course",
+      "display_type": "Course",
+      "id": 5,
+      "name": "Advanced Jev",
+      "code": "INV0005EN",
+      "organization": "InventedOrg",
+      "short_description": "Deeper into an invented framework.",
+      "long_description": "<p>More.</p>",
+      "created_at": "2026-01-01T09:00:00",
+      "updated_at": "2026-01-01T09:00:00",
+      "skills": [
+        "Jev"
+      ],
+      "latest_version": {
+        "id": 9005,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "2026-12-20T09:00:00"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9105,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 1,
+          "published": true,
+          "version": "1.1.0",
+          "inserted_at": "2026-12-28T09:00:00"
+        },
+        {
+          "id": 9005,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "2026-12-20T09:00:00"
+        }
+      ]
+    },
+    {
+      "type": "course",
+      "display_type": "Course",
+      "id": 6,
+      "name": "Untimed Workshop",
+      "code": "INV0006EN",
+      "organization": "InventedOrg",
+      "short_description": "No dates.",
+      "long_description": "",
+      "created_at": null,
+      "updated_at": null,
+      "skills": [
+        "Workshops"
+      ],
+      "latest_version": null,
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": null,
+          "changelog": null,
+          "major": null,
+          "minor": null,
+          "published": null,
+          "version": ".0",
+          "inserted_at": null
+        }
+      ]
+    },
+    {
+      "type": "guided_project",
+      "display_type": "Guided Project",
+      "id": 7,
+      "name": "Odd Dates Lab",
+      "code": "INV0007EN",
+      "organization": "InventedOrg",
+      "short_description": "Bad timestamps.",
+      "long_description": "",
+      "created_at": "not-a-date",
+      "updated_at": "not-a-date",
+      "skills": [
+        "Testing"
+      ],
+      "latest_version": {
+        "id": 9007,
+        "changelog": "Invented release",
+        "major": 1,
+        "minor": 0,
+        "version": "1.0.0",
+        "inserted_at": "also-not-a-date"
+      },
+      "coming_soon": false,
+      "archived": false,
+      "published": true,
+      "topic": "Invented",
+      "versions": [
+        {
+          "id": 9007,
+          "changelog": "Invented release",
+          "major": 1,
+          "minor": 0,
+          "published": true,
+          "version": "1.0.0",
+          "inserted_at": "also-not-a-date"
+        }
+      ]
+    }
+  ],
+  "total_catalog_items": 7,
+  "page_number": 1,
+  "total_pages": 1,
+  "page_size": 7
+}
