@@ -26,6 +26,10 @@ def test_canonical_keeps_model_generations_apart():
     assert canonical("Llama 4", aliases) == "llama 4"
     assert canonical("Llama 4", aliases) != canonical("LlamaIndex", aliases)
     assert canonical("Llama", aliases) == "llama"
+    # Only dotted v-versions are stripped; "V3" is a model generation.
+    assert canonical("DeepSeek V3", aliases) == "deepseek v3"
+    assert canonical("DeepSeek V3", aliases) != canonical("DeepSeek V4", aliases)
+    assert canonical("DeepSeek-R1", aliases) == "deepseek r1"
 
 
 def test_canonical_never_returns_empty():
@@ -34,9 +38,9 @@ def test_canonical_never_returns_empty():
 
 def test_skill_aliases_file_is_flat_raw_to_canonical():
     aliases = load_aliases()
-    assert len(aliases) == 513  # 518 from the skill map, minus 5 loose entries (fix round 1)
+    assert len(aliases) == 512  # 518 from the skill map, minus 6 loose entries (fix rounds 1-2)
     assert not {"Llama", "AI Alignment", "LLM", "Programmer",
-                "Machine Learning Libraries"} & aliases.keys()
+                "Machine Learning Libraries", "DeepSeek-R1"} & aliases.keys()
     assert aliases["AI Agent"] == "AI Agents"
     assert all(isinstance(k, str) and isinstance(v, str) for k, v in aliases.items())
 
@@ -81,3 +85,23 @@ def test_create_or_merge_adds_alias(db):
     assert (rows[1]["kind"], rows[1]["topic_type"], rows[1]["description"]) == \
         ("course", "framework_tool", "A typed variant.")
     assert rows[1]["prior_year_mentions"] is None
+
+
+def _one(topic_id, name, aliases=()):
+    return [{"topic_id": topic_id, "canonical_name": canonical(name, load_aliases()),
+             "aliases": list(aliases)}]
+
+
+def test_fuzzy_merge_needs_matching_version_numbers():
+    aliases = load_aliases()
+    # Long, similar names (ratio >= 90) that differ only in a version number stay apart.
+    assert match_topic("Claude Opus 5", _one(1, "Claude Opus 4"), aliases) is None
+    assert match_topic("Claude Sonnet 5", _one(1, "Claude Sonnet 4"), aliases) is None
+    assert match_topic("Gemini 3 Pro", _one(1, "Gemini 2 Pro"), aliases) is None
+    assert match_topic("Qwen 3 Coder", _one(1, "Qwen 2 Coder"), aliases) is None
+    assert match_topic("GPT-5 mini", _one(1, "GPT-4 mini"), aliases) is None
+    assert match_topic("Python 3.13", _one(1, "Python 3.12"), aliases) is None
+    # Same numbers, small spelling difference: still a fuzzy merge; exact matches unchanged.
+    assert match_topic("Claude Opus 4", _one(1, "Claude Opus-4"), aliases) == 1
+    assert match_topic("Claude Opuss 4", _one(1, "Claude Opus 4"), aliases) == 1
+    assert match_topic("Jev decision models", JEV, aliases) == 1

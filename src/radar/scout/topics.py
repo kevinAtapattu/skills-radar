@@ -19,9 +19,10 @@ ALIASES_FILE = Path(__file__).resolve().parents[3] / "config" / "skill_aliases.j
 FUZZY_MIN = 90  # rapidfuzz ratio (0-100), i.e. Levenshtein similarity >= 0.90
 FUZZY_MIN_CHARS = 8
 
-# Only explicit "v" versions ("v0.2") are dropped. Bare numbers stay, so model generations
-# ("GPT-4" vs "GPT-5", "Llama 3" vs "Llama 4") remain separate topics.
-_VERSION = re.compile(r"\bv\d+(\.\d+)*\b")
+# Only dotted "v" versions ("v0.2", "v1.0.3") are dropped. Bare numbers and "V3" stay, so model
+# generations ("GPT-4" vs "GPT-5", "DeepSeek V3" vs "V4") remain separate topics.
+_VERSION = re.compile(r"\bv\d+(\.\d+)+\b")
+_DIGITS = re.compile(r"\d+")
 _PUNCT = re.compile(r"[^\w\s+#]|_")
 
 
@@ -33,7 +34,7 @@ def load_aliases() -> dict[str, str]:
 
 @lru_cache(maxsize=65536)
 def _normalise(name: str) -> str:
-    """Lowercase; drop `v` versions and punctuation other than `+#`; collapse whitespace."""
+    """Lowercase; drop dotted `v` versions and punctuation other than `+#`; collapse whitespace."""
     lowered = name.lower()
     text = _PUNCT.sub(" ", _VERSION.sub(" ", lowered))
     # A name that is only a version ("2025") would vanish; keep it rather than return "".
@@ -59,7 +60,8 @@ def match_topic(name: str, known: list[dict], aliases: dict) -> int | None:
 
     `known` rows have `topic_id`, `canonical_name` and `aliases` (raw names). An exact
     canonical match against a topic's name or any alias wins; otherwise the best
-    `fuzz.ratio >= FUZZY_MIN` between names both at least FUZZY_MIN_CHARS long does.
+    `fuzz.ratio >= FUZZY_MIN` between names both at least FUZZY_MIN_CHARS long and with the
+    same numbers ("claude opus 5" never fuzzy-merges into "claude opus 4") does.
     Different names for the same thing ("TypeSafe Jev") are left to the LLM.
     """
     normalised_map = _normalised_map(aliases)  # built once, not once per alias
@@ -70,7 +72,9 @@ def match_topic(name: str, known: list[dict], aliases: dict) -> int | None:
                  *(_canonical(a, normalised_map) for a in row["aliases"] or [])}
         if target in forms:
             return row["topic_id"]
-        long_forms = [f for f in forms if len(f) >= FUZZY_MIN_CHARS]
+        digits = _DIGITS.findall(target)
+        long_forms = [f for f in forms
+                      if len(f) >= FUZZY_MIN_CHARS and _DIGITS.findall(f) == digits]
         if len(target) < FUZZY_MIN_CHARS or not long_forms:
             continue
         ratio = max(fuzz.ratio(target, form) for form in long_forms)
