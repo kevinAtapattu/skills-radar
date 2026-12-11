@@ -263,7 +263,7 @@ This holds whether the last brief was approved, rejected or ignored. A re-sent b
   - The top 5 each get a threaded full brief.
   - Every topic has buttons: **Approve**, **Reject**, **Too early**, **Already covered**. Topics without a brief also get **Write brief**.
   - Each button click is stored in `sends` as a label for tuning (§7). If there are no new topics, nothing is posted.
-- **The security digest is sent once a day:** one message listing the day's alerts, or nothing.
+- **The security digest is sent once a day:** one message with the day's alerts and an "In the news" list of security stories that match no advisory, or nothing when both are empty (ruling 2026-12-10).
 - **Follow `wiki/docs/team/privacy/slack-app-privacy.md`.**
 - **This changes the plan:** CLAUDE.md and SKILLS-133092 say "weekly". Goshanraj decided on daily (2026-12-10) to get on trends first. Kevin has been told. CLAUDE.md, the Jira ticket and `decisions.md` need updating.
 

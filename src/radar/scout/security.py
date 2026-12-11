@@ -34,13 +34,15 @@ where source = 'ghsa'
            and (metrics->>'updated_at')::timestamptz < %(end)s))
 """
 
-# The latest send of each advisory from runs up to `as_of` (this run included, so a re-run
-# after sending selects nothing new).
+# The latest posted send of each advisory from runs up to `as_of` (this run included, so a
+# re-run after posting selects nothing new). Sent means posted: a row with no `slack_ts` (failed,
+# or pending after a crash) never reached Slack.
 _LAST_SENDS = """
 select distinct on (s.advisory_id) s.advisory_id, s.payload
 from sends s
 join runs r using (run_id)
 where s.advisory_id = any(%(ids)s) and r.as_of <= %(as_of)s
+  and s.slack_ts is not null
 order by s.advisory_id, r.as_of desc, s.sent_at desc, s.send_id desc
 """
 
@@ -213,20 +215,32 @@ def select_alerts(con, run_id: int, as_of: date, cfg: dict | None = None) -> lis
             "published_at": row["created_at"], "updated_at": row["updated"],
             "item_id": row["item_id"],
         })
-    if not candidates:
+    alerts = recheck_alerts(con, candidates, as_of)
+    if not alerts:
         return []
-
-    last = {r["advisory_id"]: r["payload"] for r in con.execute(
-        _LAST_SENDS, {"ids": [a["ghsa_id"] for a in candidates], "as_of": as_of})}
     topics = _security_topics(con, as_of)
-    alerts = []
-    for adv in candidates:
-        reason = _reason(adv, last.get(adv["ghsa_id"]), adv["ghsa_id"] in last)
-        if reason:
-            alerts.append({**adv, "reason": reason, "topic_ids": _mentioned_by(adv, topics)})
+    alerts = [{**adv, "topic_ids": _mentioned_by(adv, topics)} for adv in alerts]
     alerts.sort(key=lambda a: (not a["topic_ids"], -_rank(a["severity"]),
                                -a["updated_at"].timestamp(), a["ghsa_id"]))
     return alerts
+
+
+def recheck_alerts(con, alerts: list[dict], as_of: date) -> list[dict]:
+    """`alerts` (in order) that the re-send rule still lets through against the posted sends
+    of runs up to `as_of`, each with its `reason` set again.
+
+    `select_alerts` uses this; the Slack step calls it again under its day lock, so an
+    advisory that another run of the same day posted meanwhile is dropped. Reads only.
+    """
+    if not alerts:
+        return []
+    last = {r["advisory_id"]: r["payload"] for r in con.execute(
+        _LAST_SENDS, {"ids": [a["ghsa_id"] for a in alerts], "as_of": as_of})}
+    out = []
+    for adv in alerts:
+        if reason := _reason(adv, last.get(adv["ghsa_id"]), adv["ghsa_id"] in last):
+            out.append({**adv, "reason": reason})
+    return out
 
 
 def security_news(con, run_id: int, as_of: date, cfg: dict | None = None,

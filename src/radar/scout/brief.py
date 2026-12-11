@@ -55,9 +55,12 @@ where topic_id = %s and run_id = %s and kind = %s
 order by brief_id limit 1
 """
 
+# Unique on (topic_id, run_id, kind): of two workers writing at once, the second keeps the first.
 _INSERT = """
 insert into briefs (topic_id, run_id, kind, body, prompt)
-values (%s, %s, %s, %s, %s) returning brief_id
+values (%s, %s, %s, %s, %s)
+on conflict (topic_id, run_id, kind) do nothing
+returning brief_id
 """
 
 # The topic's items from days 0-6 of the run, nothing after `as_of`, newest first.
@@ -75,8 +78,11 @@ def _existing(con, topic_id: int, run_id: int, kind: str) -> dict | None:
 
 
 def _store(con, topic_id: int, run_id: int, kind: str, body: dict, prompt: str) -> int:
-    brief_id = con.execute(_INSERT, (topic_id, run_id, kind, Jsonb(body), prompt)
-                           ).fetchone()["brief_id"]
+    """Store the body and return its id, or the id already stored by a concurrent worker."""
+    row = con.execute(_INSERT, (topic_id, run_id, kind, Jsonb(body), prompt)).fetchone()
+    if row is None:
+        row = con.execute(_EXISTING, (topic_id, run_id, kind)).fetchone()
+    brief_id = row["brief_id"]
     con.commit()
     return brief_id
 

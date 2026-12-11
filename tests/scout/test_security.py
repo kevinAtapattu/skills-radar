@@ -42,8 +42,8 @@ def _advisory(db, run_id, ghsa, *, severity="high", packages=None, cve=None,
 
 
 def _sent(db, run_id, ghsa, payload):
-    db.execute("insert into sends (run_id, advisory_id, channel, status, payload)"
-               " values (%s, %s, 'security', 'sent', %s)", (run_id, ghsa, Jsonb(payload)))
+    db.execute("insert into sends (run_id, advisory_id, channel, status, payload, slack_ts)"
+               " values (%s, %s, 'security', 'sent', %s, '1.0')", (run_id, ghsa, Jsonb(payload)))
     db.commit()
 
 
@@ -103,6 +103,27 @@ def test_resend_compares_with_the_latest_send(db):
     _sent(db, second, "GHSA-x", {"severity": "critical", "packages": [_pkg("pkg-GHSA-x")]})
 
     assert select_alerts(db, run_id, AS_OF, cfg=CFG) == []
+
+
+@pytest.mark.parametrize("status", ["failed", "pending"])
+def test_resend_ignores_sends_that_were_never_posted(db, status):
+    """Sent means posted (a `slack_ts`): a failed send, or one left pending by a crash, never
+    reached Slack, so the advisory counts as never sent, and such a re-send doesn't replace
+    the last real send."""
+    earlier = start_run(db, AS_OF - timedelta(days=3), "live")
+    run_id = start_run(db, AS_OF, "live")
+    _advisory(db, earlier, "GHSA-unposted", updated=_at(AS_OF))
+    _advisory(db, earlier, "GHSA-rose", severity="critical", updated=_at(AS_OF))
+    for ghsa, severity in [("GHSA-unposted", "high"), ("GHSA-rose", "critical")]:
+        db.execute("insert into sends (run_id, advisory_id, channel, status, payload)"
+                   " values (%s, %s, 'security', %s, %s)",
+                   (run_id, ghsa, status, Jsonb({"severity": severity,
+                                                 "packages": [_pkg(f"pkg-{ghsa}")]})))
+    _sent(db, earlier, "GHSA-rose", {"severity": "high", "packages": [_pkg("pkg-GHSA-rose")]})
+
+    alerts = {a["ghsa_id"]: a["reason"] for a in select_alerts(db, run_id, AS_OF, cfg=CFG)}
+
+    assert alerts == {"GHSA-unposted": "new", "GHSA-rose": "severity_rose"}
 
 
 def test_fix_added_for_one_of_two_ranges_of_a_package(db):
