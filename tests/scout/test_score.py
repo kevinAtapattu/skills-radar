@@ -394,3 +394,28 @@ def test_breakdown_records_which_third_teachable_check_was_used(db):
     assert rel["third_check"] == "install"
     assert rel["checks"] == {"repo": False, "docs": False, "install": True}
     assert rel["teachable"] == approx(1 / 3)
+
+
+@pytest.mark.parametrize("prior", [5000, 10000])
+def test_tiny_newness_and_priority_are_stored_exactly(db, prior):
+    # A perennial topic's newness exp(-prior/50) is below float4's range (exp(-100) is a lossy
+    # float4 subnormal, exp(-200) underflows), so the score columns must be double precision.
+    # math.isclose, not approx: approx keeps an absolute tolerance of 1e-12 that hides this.
+    tid = _topic(db, "Python", prior=prior)
+    _rising(db, tid, "py")
+    run_id, n = _score(db)
+    assert n == 1
+    row = _rows(db, run_id)[tid]
+    assert row["n"] > 0 and row["priority"] > 0
+    assert math.isclose(row["n"], math.exp(-prior / 50), rel_tol=1e-12)
+    assert math.isclose(row["priority"], row["n"] * row["u"] * row["r"] * row["t"], rel_tol=1e-12)
+    assert math.isclose(row["breakdown"]["priority"], row["priority"], rel_tol=1e-12)
+
+
+def test_tiny_score_at_send_is_stored_exactly(db):
+    tiny = math.exp(-200)
+    send_id = db.execute("insert into sends (run_id, topic_id, channel, score_at_send)"
+                         " values (1, 1, 'C1', %s) returning send_id", (tiny,)).fetchone()["send_id"]
+    got = db.execute("select score_at_send from sends where send_id = %s",
+                     (send_id,)).fetchone()["score_at_send"]
+    assert math.isclose(got, tiny, rel_tol=1e-12)
