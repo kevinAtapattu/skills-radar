@@ -2,6 +2,9 @@ urgency: {w_g: 0.5, w_p: 0.3, w_b: 0.2, ratio_cap_log2: 4, z_min: 3}
 newness: {scale: 50}
 relevance: {w_teachable: 0.35, w_learn: 0.25, w_gap: 0.25, w_demand: 0.15}
 gap: {none: 1.0, partial: 0.5, covered: 0.1}
+# teachable's third check when a topic has a GitHub repo: the repo's SPDX licence id is one of these
+osi_licences: [MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, MPL-2.0, ISC, GPL-3.0, LGPL-3.0, AGPL-3.0, Unlicense,
+               GPL-2.0, LGPL-2.1, BSL-1.0, EPL-2.0, 0BSD, Zlib, MIT-0, EUPL-1.2]
 topic_type: {framework_tool: 1.0, technique: 0.9, concept: 0.7, model_release: 0.6, news: 0.4}
 min_items: 2
 min_authors: 2

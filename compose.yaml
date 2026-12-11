@@ -13,6 +13,8 @@ x-scout: &scout
   environment: &scout-env
     DATABASE_URL: postgresql://radar:radar@postgres:5432/radar  # pragma: allowlist secret
     REDIS_URL: redis://redis:6379
+  volumes:
+    - ./data:/app/data:ro  # the catalog CSV export (CATALOG_CSV, default data/catalog.csv)
   depends_on:
     postgres:
       condition: service_healthy

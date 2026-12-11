@@ -86,6 +86,33 @@ def test_npm_is_not_an_install_hint():
     assert teachable([{"url": None, "title": "npm i jev", "text": ""}]) == approx(1 / 3)
 
 
+def _repo(license, url="https://github.com/acme/jev"):
+    return {"source": "github", "url": url, "title": "acme/jev: A typed decision model",
+            "text": "A typed decision model", "metrics": {"stars": 80, "license": license}}
+
+
+def test_licence_check_replaces_install_hint_when_a_github_repo_is_present():
+    hint = {"source": "hn", "url": None, "title": "Try it: pip install jev", "text": ""}
+    assert teachable([hint]) == approx(1 / 3)                      # repo, docs, install
+    assert teachable([_repo("MIT")]) == approx(2 / 3)              # repo, docs, licence
+    assert teachable([_repo("Apache-2.0"), hint]) == approx(2 / 3)
+    # With a repo the install hint no longer counts, and the licence must be on the allow-list.
+    assert teachable([_repo(None), hint]) == approx(1 / 3)
+    assert teachable([_repo("NOASSERTION"), hint]) == approx(1 / 3)
+    assert teachable([_repo("CC-BY-4.0")]) == approx(1 / 3)
+    # Any GitHub item with an allowed licence meets it.
+    assert teachable([_repo(None), _repo("BSD-3-Clause", "https://github.com/acme/jev2")]) == \
+        approx(2 / 3)
+
+
+def test_licence_allow_list_is_in_scoring_config():
+    from radar.common.config import load_config
+    assert set(load_config("scoring")["osi_licences"]) == {
+        "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0", "ISC", "GPL-3.0",
+        "LGPL-3.0", "AGPL-3.0", "Unlicense", "GPL-2.0", "LGPL-2.1", "BSL-1.0", "EPL-2.0",
+        "0BSD", "Zlib", "MIT-0", "EUPL-1.2"}
+
+
 def test_learn_intent():
     assert learn_intent([]) == 0
     assert learn_intent(["Show HN: Jev", "Jev raises $10M", "Jev is out", "Jev v2",
@@ -123,11 +150,11 @@ def _topic(db, name, *, kind="course", topic_type="framework_tool", prior=0):
 
 
 def _item(db, topic_id, ext, created, *, author="a1", source="hn", url=None, title=None,
-          text="", comments=()):
+          text="", comments=(), metrics=None):
     run_id = start_run(db, created.date(), "live")
     save_items(db, run_id, [RawItem(source=source, external_id=ext, url=url,
                                     title=title or ext, text=text, created_at=created,
-                                    metrics={}, author_hash=author)])
+                                    metrics=metrics or {}, author_hash=author)])
     save_activity(db, [(source, ext, day, n) for day, n in comments])
     item_id = db.execute("select item_id from raw_items where source = %s and external_id = %s",
                          (source, ext)).fetchone()["item_id"]
@@ -333,3 +360,62 @@ def test_stage_from_signals(db):
     assert rows[old]["stage"] == "saturated"
     s = rows[old]["breakdown"]["stage_inputs"]
     assert s["rate7"] == approx(2 / 7) and s["peak28"] == approx(10.0)
+
+
+def test_hn_plus_github_counts_two_sources(db):
+    jev = _topic(db, "Jev")
+    _item(db, jev, "h1", _at(AS_OF), author="h1", comments=[(AS_OF, 3)])
+    _item(db, jev, "h2", _at(_days_ago(1)), author="h2")
+    _item(db, jev, "acme/jev", _at(_days_ago(1)), source="github", author="g1",
+          url="https://github.com/acme/jev", title="acme/jev: A typed decision model",
+          metrics={"stars": 120, "license": "MIT", "topics": [], "language": "Python"})
+    run_id, n = _score(db)
+    assert n == 1
+    u = _rows(db, run_id)[jev]["breakdown"]["urgency"]
+    assert (u["n_sources"], u["sources"], u["b"]) == (2, ["github", "hn"], 0.5)
+
+
+def test_breakdown_records_which_third_teachable_check_was_used(db):
+    with_repo, without = _topic(db, "Jev"), _topic(db, "Kev")
+    for tid, prefix in ((with_repo, "j"), (without, "k")):
+        _item(db, tid, f"{prefix}1", _at(AS_OF), author=f"{prefix}1",
+              title="Try it: pip install it")
+        _item(db, tid, f"{prefix}2", _at(AS_OF), author=f"{prefix}2")
+    _item(db, with_repo, "acme/jev", _at(AS_OF), source="github", author="g1",
+          url="https://github.com/acme/jev", metrics={"stars": 80, "license": "MIT"})
+    run_id, _ = _score(db)
+    rows = _rows(db, run_id)
+
+    rel = rows[with_repo]["breakdown"]["relevance"]
+    assert rel["third_check"] == "licence"
+    assert rel["checks"] == {"repo": True, "docs": False, "licence": True}
+    assert rel["teachable"] == approx(2 / 3)
+    rel = rows[without]["breakdown"]["relevance"]
+    assert rel["third_check"] == "install"
+    assert rel["checks"] == {"repo": False, "docs": False, "install": True}
+    assert rel["teachable"] == approx(1 / 3)
+
+
+@pytest.mark.parametrize("prior", [5000, 10000])
+def test_tiny_newness_and_priority_are_stored_exactly(db, prior):
+    # A perennial topic's newness exp(-prior/50) is below float4's range (exp(-100) is a lossy
+    # float4 subnormal, exp(-200) underflows), so the score columns must be double precision.
+    # math.isclose, not approx: approx keeps an absolute tolerance of 1e-12 that hides this.
+    tid = _topic(db, "Python", prior=prior)
+    _rising(db, tid, "py")
+    run_id, n = _score(db)
+    assert n == 1
+    row = _rows(db, run_id)[tid]
+    assert row["n"] > 0 and row["priority"] > 0
+    assert math.isclose(row["n"], math.exp(-prior / 50), rel_tol=1e-12)
+    assert math.isclose(row["priority"], row["n"] * row["u"] * row["r"] * row["t"], rel_tol=1e-12)
+    assert math.isclose(row["breakdown"]["priority"], row["priority"], rel_tol=1e-12)
+
+
+def test_tiny_score_at_send_is_stored_exactly(db):
+    tiny = math.exp(-200)
+    send_id = db.execute("insert into sends (run_id, topic_id, channel, score_at_send)"
+                         " values (1, 1, 'C1', %s) returning send_id", (tiny,)).fetchone()["send_id"]
+    got = db.execute("select score_at_send from sends where send_id = %s",
+                     (send_id,)).fetchone()["score_at_send"]
+    assert math.isclose(got, tiny, rel_tol=1e-12)

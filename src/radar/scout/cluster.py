@@ -1,17 +1,17 @@
 """Assign collected items to topics: inherit a topic by URL, else ask the LLM in batches.
 
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.4. Writes `item_topics` (topic_id
-null for non-tech items) and `topics` (via topics.create_or_merge). Only items that meet the
-HN thresholds in config/sources.yaml by `as_of` are clustered; the rest wait for a later run.
+null for non-tech items) and `topics` (via topics.create_or_merge). Only items that meet their
+source's threshold in config/sources.yaml by `as_of` are clustered (HN comments or points,
+GitHub stars); the rest wait for a later run.
 """
-import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 from radar.common.config import load_config
 from radar.common.llm import ask_json
-from radar.scout.text import plain
+from radar.scout.text import plain, prompt_data
 from radar.scout.topics import create_or_merge
 
 # Repo root is three levels above src/radar/scout/, so this works from any cwd.
@@ -51,15 +51,18 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
-# Comments are counted only up to `as_of`; points are today's totals, so only live runs use them.
+# HN: comments are counted only up to `as_of`; points are today's totals, so only live runs
+# use them. GitHub: stars are today's totals too, so only live runs. Advisories never qualify.
 _CANDIDATES = """
-select r.item_id, r.title, r.text from raw_items r
-where r.source = 'hn'
-  and r.created_at < %(end)s
+select r.item_id, r.source, r.title, r.text from raw_items r
+where r.created_at < %(end)s
   and not exists (select 1 from item_topics t where t.item_id = r.item_id)
-  and (coalesce((select sum(a.comments) from item_activity a
-                 where a.item_id = r.item_id and a.day <= %(as_of)s), 0) >= %(min_comments)s
-       or (%(live)s and coalesce((r.metrics->>'points')::numeric, 0) >= %(min_points)s))
+  and ((r.source = 'hn'
+        and (coalesce((select sum(a.comments) from item_activity a
+                       where a.item_id = r.item_id and a.day <= %(as_of)s), 0) >= %(min_comments)s
+             or (%(live)s and coalesce((r.metrics->>'points')::numeric, 0) >= %(min_points)s)))
+       or (%(live)s and r.source = 'github'
+           and coalesce((r.metrics->>'stars')::numeric, 0) >= %(min_stars)s))
 order by r.created_at, r.item_id
 """
 
@@ -89,10 +92,10 @@ limit %(limit)s
 def _prompt(topics: list[dict], items: list[dict]) -> str:
     offered = [{"topic_id": t["topic_id"], "name": t["name"], "aliases": t["aliases"] or []}
                for t in topics]
-    shown = [{"item_id": i["item_id"], "title": plain(i["title"]),
+    shown = [{"item_id": i["item_id"], "source": i["source"], "title": plain(i["title"]),
               "text": plain(i["text"], TEXT_CHARS)} for i in items]
-    return (f"Known topics:\n<topics>\n{json.dumps(offered, ensure_ascii=False)}\n</topics>\n\n"
-            f"Items:\n<items>\n{json.dumps(shown, ensure_ascii=False)}\n</items>")
+    return (f"Known topics:\n<topics>\n{prompt_data(offered)}\n</topics>\n\n"
+            f"Items:\n<items>\n{prompt_data(shown)}\n</items>")
 
 
 def _assign(con, item_id: int, topic_id: int | None) -> None:
@@ -101,17 +104,22 @@ def _assign(con, item_id: int, topic_id: int | None) -> None:
 
 
 def candidates(con, run_id: int, as_of: date) -> list[dict]:
-    """Unassigned HN items created by `as_of` that meet the config/sources.yaml thresholds.
+    """Unassigned HN and GitHub items created by `as_of` that meet the config/sources.yaml
+    thresholds.
 
-    Comments count up to `as_of`; points count only in live runs (they are today's totals).
-    Rows have `item_id`, `title` and `text`, oldest first.
+    HN: comments count up to `as_of`; points count only in live runs (they are today's
+    totals). GitHub: `stars >= github.min_stars`, only in live runs (stars are today's
+    totals; no GitHub item qualifies without the setting).
+    Rows have `item_id`, `source`, `title` and `text`, oldest first.
     """
     end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     mode = con.execute("select mode from runs where run_id = %s", (run_id,)).fetchone()["mode"]
-    hn = load_config("sources")["hn"]
+    sources = load_config("sources")
+    hn = sources["hn"]
     return con.execute(_CANDIDATES, {
         "end": end, "as_of": as_of, "live": mode == "live",
         "min_comments": hn["min_comments"], "min_points": hn["min_points"],
+        "min_stars": (sources.get("github") or {}).get("min_stars"),
     }).fetchall()
 
 

@@ -5,8 +5,9 @@ follow core-services (`docs/JOBS.md`, `src/jobs/config.ts`): `<domain>.<action>-
 `<domain>-<action>` job names, finished and failed jobs kept 7 days, no retries except
 collect (outside APIs fail sometimes). A chain job's id is its stage and run
 (`cluster-<run_id>`, `collect-<source>-<run_id>`), so BullMQ ignores a second add of it while
-the first is kept, and one run's chain can't run twice; button jobs get a generated id. Jobs carry only ids (`run_id`, plus
-`source` for collect and the button's ids for brief jobs); the data lives in the tables.
+the first is kept, and one run's chain can't run twice (`enqueue` warns when that happens);
+button jobs get a generated id. Jobs carry only ids (`run_id`, plus `source` for collect and
+the button's ids for brief jobs); the data lives in the tables.
 Redis is `REDIS_URL` (default redis://localhost:6379).
 """
 import asyncio
@@ -67,12 +68,20 @@ def job_opts(stage: str, data: dict) -> dict:
 
 async def enqueue(stage: str, data: dict) -> str:
     """Add a `stage` job carrying `data` (ids only); return its job id. Adding a chain job
-    whose id is still kept (see `job_id`) adds nothing."""
+    whose id is still kept (see `job_id`) adds nothing and logs a warning: after a Postgres
+    reset, run ids restart at 1 and would match the ids Redis still keeps."""
+    opts = job_opts(stage, data)
     queue = Queue(QUEUES[stage], connection_opts())
     try:
-        job = await queue.add(JOB_NAMES[stage], data, job_opts(stage, data))
+        kept = await queue.getJob(opts["jobId"])
+        job = None if kept else await queue.add(JOB_NAMES[stage], data, opts)
     finally:
         await queue.close()
+    if job is None:
+        log.warning("job %s already exists in Redis (kept 7 days), nothing queued; if the "
+                    "database was reset, flush Redis too (`docker compose exec redis "
+                    "redis-cli FLUSHALL`)", opts["jobId"])
+        return opts["jobId"]
     log.info("queued %s %s as job %s", stage, data, job.id)
     return job.id
 

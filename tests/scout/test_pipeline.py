@@ -1,7 +1,8 @@
 """The in-process pipeline (`pipeline.run`, `pipeline.backfill`) and the `radar-scout` CLI.
 
-HN and GHSA answers come from the recorded fixtures in tests/fixtures/ (see
-.superpowers/sdd/2026-12-10-topic-scout/fixtures/README.md); the LLM is stubbed.
+HN, GHSA and GitHub search answers come from the recorded fixtures in tests/fixtures/ (see
+.superpowers/sdd/2026-12-10-topic-scout/fixtures/README.md and tests/scout/test_github.py);
+the LLM is stubbed.
 """
 import json
 import re
@@ -33,7 +34,12 @@ def stories():
     return page
 
 
+NO_REPOS = {"total_count": 0, "incomplete_results": False, "items": []}
+
+
 def respond(request):
+    if request.url.path == "/search/repositories":  # repos created 2025-12-09, >= 50 stars
+        return httpx.Response(200, json=load("github/search_page.json"))
     if request.url.host == "api.github.com":
         return httpx.Response(200, json=load("ghsa/page1.json"))  # no Link header: one page
     if request.url.path.endswith("/search"):  # prior_mentions
@@ -54,6 +60,8 @@ def mock_client(handler=respond):
 
 
 def empty(request):
+    if request.url.path == "/search/repositories":
+        return httpx.Response(200, json=NO_REPOS)
     if request.url.host == "api.github.com":
         return httpx.Response(200, json=[])
     return httpx.Response(200, json={"hits": [], "nbHits": 0})
@@ -142,11 +150,14 @@ def test_run_end_to_end_with_fixtures(db, monkeypatch):
 
     run = db.execute("select * from runs where run_id = %s", (run_id,)).fetchone()
     assert run["mode"] == "live" and run["as_of"] == AS_OF and run["finished_at"] is not None
-    assert set(run["sources_done"]) == {"hn", "ghsa"}
-    scores = db.execute("select t.name, s.priority from topic_scores s join topics t"
+    assert set(run["sources_done"]) == {"hn", "ghsa", "github"}
+    scores = db.execute("select t.name, s.priority, s.breakdown from topic_scores s join topics t"
                         " using (topic_id) where s.run_id = %s", (run_id,)).fetchall()
     assert [s["name"] for s in scores] == ["Nostr Relays"]
     assert scores[0]["priority"] > 0
+    # The stub puts the HN stories and GitHub repos in one topic: two sources, licence check.
+    assert scores[0]["breakdown"]["urgency"]["sources"] == ["github", "hn"]
+    assert scores[0]["breakdown"]["relevance"]["third_check"] == "licence"
     # prior_fn is bound to the same client: one Algolia count for the new topic (nbHits 99).
     topic = db.execute("select prior_year_mentions from topics").fetchone()
     assert topic["prior_year_mentions"] == 99
@@ -244,7 +255,8 @@ def test_catalog_error_falls_back_to_no_coverage_with_one_warning(db, monkeypatc
 
     row = _score_row(db, run_id)
     assert row["coverage"] == "none" and row["breakdown"]["catalog_source"] is None
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"
+                and "catalog coverage" in r.getMessage()]  # not the "not sent" warning
     assert len(warnings) == 1 and "curator unreachable" in warnings[0].getMessage()
     run = db.execute("select finished_at from runs where run_id = %s", (run_id,)).fetchone()
     assert run["finished_at"] is not None
@@ -306,6 +318,30 @@ def test_backfill_collects_window_once_and_clusters_oldest_first(db):
     assert db.execute("select count(*) as n from topic_scores").fetchone()["n"] == 0
 
 
+def test_backfill_and_backtest_runs_never_collect_live_only_sources(db):
+    # GitHub stars are today's totals, so only live runs collect them by default.
+    assert "github" in pipeline.enabled_sources() and "github" in pipeline.LIVE_ONLY_SOURCES
+    client, requests = mock_client(respond)
+
+    pipeline.backfill(db, AS_OF, days=3, client=client, cluster_fn=lambda *a: None)
+    pipeline.run(db, AS_OF, mode="backtest", client=client, cluster_fn=lambda *a: None)
+
+    assert not [r for r in requests if r.url.path == "/search/repositories"]
+    assert {r.url.host for r in requests} == {"hn.algolia.com", "api.github.com"}  # advisories
+    assert all(set(r["sources_done"]) == {"hn", "ghsa"}
+               for r in db.execute("select sources_done from runs"))
+    assert db.execute("select count(*) as n from raw_items where source = 'github'"
+                      ).fetchone()["n"] == 0
+
+
+def test_backfill_collects_github_when_asked_explicitly(db):
+    client, requests = mock_client(empty)
+    pipeline.backfill(db, AS_OF, days=1, client=client, cluster_fn=lambda *a: None,
+                      sources=("hn", "github"))
+    assert [r.url.path for r in requests if r.url.host == "api.github.com"] == \
+        ["/search/repositories"]
+
+
 def test_backfill_items_qualify_as_their_comments_arrive(db, monkeypatch):
     """A story posted on day 1 with its comments on day 2 is clustered on day 2, not before."""
     seen = []
@@ -315,6 +351,8 @@ def test_backfill_items_qualify_as_their_comments_arrive(db, monkeypatch):
     commented = datetime(2025, 12, 9, 12, tzinfo=UTC)
 
     def handler(request):
+        if request.url.path == "/search/repositories":
+            return httpx.Response(200, json=NO_REPOS)
         if request.url.host == "api.github.com":
             return httpx.Response(200, json=[])
         if request.url.params.get("tags") == "comment":
@@ -419,7 +457,7 @@ def test_backtest_never_briefs_or_posts(db, monkeypatch):
     (None, DIGEST_CFG["slack"]),
     ("xoxb-test", {"course_channel": "", "security_channel": "C-SEC"}),
 ])
-def test_live_run_without_slack_skips_the_digest_with_one_info_line(
+def test_live_run_without_slack_skips_the_digest_with_one_warning(
         db, monkeypatch, caplog, token, channels):
     """Briefs exist to be posted: without Slack, no brief is written (no LLM spend) either."""
     monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
@@ -438,7 +476,7 @@ def test_live_run_without_slack_skips_the_digest_with_one_info_line(
     assert _rows(db, "briefs", run_id) == [] and llm.calls == 0
     assert _rows(db, "topic_scores", run_id)  # there was a topic to brief
     skipped = [r for r in caplog.records if "digest not sent" in r.getMessage()]
-    assert len(skipped) == 1 and skipped[0].levelname == "INFO"
+    assert len(skipped) == 1 and skipped[0].levelname == "WARNING"
 
 
 def test_rerun_of_a_sent_day_posts_nothing_new(db, monkeypatch):

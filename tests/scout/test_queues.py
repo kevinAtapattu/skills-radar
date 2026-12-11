@@ -6,6 +6,7 @@ a Redis service, and fails on skips). Stage work is stubbed; the bookkeeping (`r
 real, in the test's own Postgres schema.
 """
 import asyncio
+import logging
 import os
 import time
 import uuid
@@ -117,6 +118,21 @@ def test_redis_url_defaults_to_localhost(monkeypatch):
     assert queues.redis_url() == "redis://localhost:6379"
     monkeypatch.setenv("REDIS_URL", "redis://redis:6379")
     assert queues.redis_url() == "redis://redis:6379"
+
+
+def test_enqueue_warns_when_a_job_with_that_id_is_already_kept(redis_url, caplog):
+    """After a Postgres reset run ids restart at 1, so a chain job id can match one Redis
+    still keeps: BullMQ ignores the add, and enqueue must say so instead of 'queued'."""
+    caplog.set_level("INFO", logger="radar.scout.queues")
+    first = asyncio.run(queues.enqueue("cluster", {"run_id": 1}))
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+    again = asyncio.run(queues.enqueue("cluster", {"run_id": 1}))
+
+    assert first == again == "cluster-1"
+    assert len(asyncio.run(jobs("cluster"))) == 1
+    (warning,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "cluster-1" in warning.getMessage() and "FLUSHALL" in warning.getMessage()
 
 
 # --- trigger -------------------------------------------------------------------------------
@@ -471,6 +487,24 @@ def test_cli_trigger_and_worker(cli_env, monkeypatch, capsys):
 
     assert calls == [("trigger", None), ("trigger", date(2026, 12, 1)), ("worker",)]
     assert "run 7 triggered" in capsys.readouterr().out
+
+
+def test_cli_configures_logging_for_every_subcommand(cli_env, monkeypatch):
+    """`run` logs the "not sent" warning, so logging can't be set up for trigger/worker only."""
+    configured = []
+    monkeypatch.setattr(cli.logging, "basicConfig", lambda **kw: configured.append(kw))
+
+    class Con:
+        def close(self):
+            pass
+    monkeypatch.setattr(cli, "connect", Con)
+    monkeypatch.setattr(cli, "migrate", lambda con: [])
+    monkeypatch.setattr(cli.pipeline, "run", lambda con, as_of: 1)
+
+    cli.main(["init-db"])
+    cli.main(["run", "--as-of", "2026-12-01"])
+
+    assert [kw["level"] for kw in configured] == [logging.INFO, logging.INFO]
 
 
 def test_cli_slack_uses_the_queue_when_redis_url_is_set(cli_env, monkeypatch):

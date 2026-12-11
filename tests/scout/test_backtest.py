@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from radar.common.db import connect
 from radar.scout import backtest, cli
 from radar.scout import cluster as cluster_mod
+from radar.scout.collect import enabled_sources
 from radar.scout.items import RawItem, save_activity, save_items
 from radar.scout.runs import start_run
 from radar.scout.topics import canonical, load_aliases, match_topic
@@ -671,7 +672,9 @@ def test_replay_recreates_schema_backfills_then_runs_each_day(db_url, schema, tm
 
     backtest.replay(D[0], D[2], schema, topics, client=client, url=db_url, backfill_days=2)
 
-    # Backtests score course topics only: advisories are never requested (backfill included).
+    # Replays collect Hacker News only: no advisories (backtests score course topics) and no
+    # GitHub repos (no star history), though both are enabled for live runs.
+    assert {"ghsa", "github"} <= set(enabled_sources())
     assert "api.github.com" not in hosts and "hn.algolia.com" in hosts
 
     con = connect(db_url, schema)

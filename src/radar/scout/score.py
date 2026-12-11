@@ -69,21 +69,32 @@ def _host_path(url: str | None) -> tuple[str, str]:
     return parts.netloc.lower().removeprefix("www."), parts.path.lower()
 
 
-def _checks(items: list[dict]) -> dict[str, bool]:
-    """Which teachable checks any item meets: a GitHub repo URL, a docs URL, an install hint."""
-    repo = docs = install = False
+def _checks(items: list[dict], licences: list[str]) -> dict[str, bool]:
+    """Which teachable checks any item meets: a GitHub repo URL, a docs URL, and a third.
+
+    The third is `licence` (a GitHub repo item whose `metrics.license` is in `licences`) when
+    any item comes from GitHub, else `install` (an install hint in a title or text).
+    """
+    repo = docs = install = licence = False
+    has_github = False
     for item in items:
         host, path = _host_path(item.get("url"))
         repo |= host == "github.com" and len([s for s in path.split("/") if s]) >= 2
         docs |= host.startswith("docs.") or "readthedocs" in host or "/docs" in path
         text = f"{plain(item.get('title'))} {plain(item.get('text'))}"
         install |= bool(_INSTALL.search(text))
+        if item.get("source") == "github":
+            has_github = True
+            licence |= (item.get("metrics") or {}).get("license") in licences
+    if has_github:
+        return {"repo": repo, "docs": docs, "licence": licence}
     return {"repo": repo, "docs": docs, "install": install}
 
 
-def teachable(items: list[dict]) -> float:
-    """Share of the 3 checks met by any item (`url`, `title`, `text`; text may be HTML)."""
-    return sum(_checks(items).values()) / 3
+def teachable(items: list[dict], cfg: dict | None = None) -> float:
+    """Share of the 3 checks met by any item (`source`, `url`, `title`, `text`, `metrics`;
+    text may be HTML). See `_checks`; the licence allow-list is `osi_licences` in `cfg`."""
+    return sum(_checks(items, _cfg(cfg)["osi_licences"]).values()) / 3
 
 
 def learn_intent(titles: list[str]) -> float:
@@ -132,7 +143,7 @@ where topic_id = any(%(ids)s) and day between %(start)s and %(as_of)s
 """
 
 _ITEMS = """
-select it.topic_id, r.url, r.title, r.text from item_topics it
+select it.topic_id, r.source, r.url, r.title, r.text, r.metrics from item_topics it
 join raw_items r using (item_id)
 where it.topic_id = any(%(ids)s) and r.created_at < %(end)s
 """
@@ -203,7 +214,7 @@ def score_topics(con, run_id: int, as_of: date,
         n = newness(prior, cfg)
 
         coverage, coverage_items = coverage_fn(topic, as_of)
-        checks = _checks(items[tid])
+        checks = _checks(items[tid], cfg["osi_licences"])
         rel_in = {"teachable": sum(checks.values()) / 3,
                   "learn_intent": learn_intent([plain(i["title"]) for i in items[tid]]),
                   "gap": cfg["gap"][coverage],
@@ -237,7 +248,8 @@ def score_topics(con, run_id: int, as_of: date,
             "urgency": {"r": r, "lam": lam, "daily": daily, "n_sources": len(sources),
                         "sources": sorted(sources), **urg},
             "newness": {"prior_year": prior, "n": n},
-            "relevance": {**rel_in, "r": rel},
+            "relevance": {**rel_in, "r": rel, "checks": checks,
+                          "third_check": "licence" if "licence" in checks else "install"},
             "topic_type": {"type": ttype, "t": t},
             "evidence": evidence,
             "stage_inputs": stage_in,

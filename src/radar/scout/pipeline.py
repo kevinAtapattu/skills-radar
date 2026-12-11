@@ -19,7 +19,7 @@ from radar.common import slack
 from radar.scout import cluster
 from radar.scout.brief import write_brief
 from radar.scout.catalog import CatalogError, catalog_from_env, coverage
-from radar.scout.collect import collect, enabled_sources, hn, make_client
+from radar.scout.collect import LIVE_ONLY_SOURCES, collect, enabled_sources, hn, make_client
 from radar.scout.digest import load_digest_config, select_topics, send_digests
 from radar.scout.runs import finish_run, source_done, start_run
 from radar.scout.score import score_topics
@@ -43,11 +43,12 @@ def default_cluster_fn(client: httpx.Client) -> ClusterFn:
     return partial(cluster.cluster, prior_fn=prior_fn)
 
 
-def _sources(sources: tuple[str, ...] | None) -> tuple[str, ...]:
-    """`sources`, or every enabled source when None; raises if one is not enabled."""
+def _sources(sources: tuple[str, ...] | None, live: bool = True) -> tuple[str, ...]:
+    """`sources`, or every enabled source when None (without LIVE_ONLY_SOURCES unless `live`);
+    raises if one is not enabled. Explicit `sources` are used as given."""
     enabled = enabled_sources()
     if sources is None:
-        return tuple(enabled)
+        return tuple(s for s in enabled if live or s not in LIVE_ONLY_SOURCES)
     if bad := sorted(set(sources) - set(enabled)):
         raise ValueError(f"sources {bad} are not enabled in config/sources.yaml")
     return tuple(sources)
@@ -158,7 +159,7 @@ def make_context(mode: str, client: httpx.Client, *, cluster_fn: ClusterFn | Non
     `client`, `catalog_from_env`, `load_digest_config()`."""
     return Context(mode=mode, client=client,
                    cfg=digest_cfg if digest_cfg is not None else load_digest_config(),
-                   sources=_sources(sources),
+                   sources=_sources(sources, live=mode == "live"),
                    cluster_fn=cluster_fn or default_cluster_fn(client),
                    catalog_fn=catalog_fn or catalog_from_env, slack_client=slack_client)
 
@@ -206,9 +207,9 @@ def stage_digest(con, run_id: int, as_of: date, ctx: Context) -> None:
 
 
 def note_not_posting(ctx: Context, as_of: date) -> None:
-    """Log one info line when a live run can't post (no briefs, no digest)."""
+    """Log one warning when a live run can't post (no briefs, no digest)."""
     if ctx.mode == "live" and ctx.missing:
-        log.info("briefs and digest not sent for %s: %s not set", as_of, ", ".join(ctx.missing))
+        log.warning("briefs and digest not sent for %s: %s not set", as_of, ", ".join(ctx.missing))
 
 
 STAGE_FNS = {"collect": stage_collect, "cluster": stage_cluster, "signals": stage_signals,
@@ -224,18 +225,19 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
     """Run `stages` for `as_of` in a new run of `mode` ('live' or 'backtest'); return its id.
 
     Live runs collect the trailing 2 UTC days, backtests only `as_of`. `sources` limits the
-    collectors (default: every enabled source; replays pass `("hn",)`). `cluster_fn(con,
+    collectors (default: every enabled source, without LIVE_ONLY_SOURCES (GitHub) unless
+    `mode` is live; replays pass `("hn",)`). `cluster_fn(con,
     run_id, as_of)` defaults to LLM clustering via `default_cluster_fn(client)`.
     `catalog_fn(client)` returns the catalog for coverage, or None; it defaults to
     `catalog_from_env` (Curator, else the CSV snapshot, else none). Re-running the same
     `as_of` makes a new run but no new items or topics (each stage is idempotent).
 
     `security` selects the day's advisories (reads only). Only in live runs with
-    SLACK_BOT_TOKEN and both channels set (otherwise one info line is logged): `brief` writes
+    SLACK_BOT_TOKEN and both channels set (otherwise one warning is logged): `brief` writes
     briefs for the top `briefs_per_day` topics, and `digest` posts both Slack digests with
     `slack_client` (default `web_client()`). `digest_cfg` defaults to `load_digest_config()`.
     """
-    sources = _sources(sources)
+    sources = _sources(sources, live=mode == "live")
     own_client = client is None
     client = client or make_client()
     try:
@@ -262,11 +264,12 @@ def backfill(con, as_of: date, days: int = 30, client: httpx.Client | None = Non
     Days are clustered oldest first, each as its own `as_of`, so an item becomes a candidate
     on the day its comments pass the threshold, as it would have in a daily run. Nothing is
     scored, and signals are left to the first `run()`, which recomputes its whole window.
-    `sources` limits the collectors as in `run()`.
+    `sources` limits the collectors as in `run()`; by default LIVE_ONLY_SOURCES (GitHub,
+    whose stars are today's totals) are left out, so no future counts reach a past day.
     """
     if days < 1:
         raise ValueError(f"days must be at least 1, got {days}")
-    sources = _sources(sources)
+    sources = _sources(sources, live=False)
     own_client = client is None
     client = client or make_client()
     cluster_fn = cluster_fn or default_cluster_fn(client)

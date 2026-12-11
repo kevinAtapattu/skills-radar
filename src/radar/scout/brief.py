@@ -6,7 +6,6 @@ writes only the prose (why it's rising, who, lab outline) from the topic's store
 number and the catalog coverage come from `topic_scores` in `render_brief`, never from the LLM.
 Nothing here posts to Slack.
 """
-import json
 import os
 import re
 from datetime import UTC, datetime, time, timedelta
@@ -15,7 +14,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 
 from radar.common.llm import ask_json, research
-from radar.scout.text import plain
+from radar.scout.text import plain, prompt_data
 from radar.scout.text import slack_escape as esc
 
 # Repo root is three levels above src/radar/scout/, so this works from any cwd.
@@ -65,7 +64,7 @@ returning brief_id
 
 # The topic's items from days 0-6 of the run, nothing after `as_of`, newest first.
 _ITEMS = """
-select r.item_id, r.title, r.url, r.text from item_topics it
+select r.item_id, r.source, r.title, r.url, r.text from item_topics it
 join raw_items r using (item_id)
 where it.topic_id = %(topic_id)s and r.created_at >= %(start)s and r.created_at < %(end)s
 order by r.created_at desc, r.item_id desc
@@ -101,19 +100,14 @@ def _items(con, topic_id: int, run_id: int) -> list[dict]:
     end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     rows = con.execute(_ITEMS, {"topic_id": topic_id, "start": end - timedelta(days=DAYS),
                                 "end": end, "limit": MAX_ITEMS}).fetchall()
-    return [{"item_id": r["item_id"], "title": plain(r["title"]), "url": r["url"],
-             "text": plain(r["text"], TEXT_CHARS)} for r in rows]
-
-
-def _data(x) -> str:
-    """`x` as JSON with `<` escaped, so item text can't close the prompt's data tags."""
-    return json.dumps(x, ensure_ascii=False).replace("<", "\\u003c")
+    return [{"item_id": r["item_id"], "source": r["source"], "title": plain(r["title"]),
+             "url": r["url"], "text": plain(r["text"], TEXT_CHARS)} for r in rows]
 
 
 def _brief_prompt(topic: dict, items: list[dict]) -> str:
     about = {"name": topic["name"], "description": topic["description"] or ""}
-    return (f"Topic:\n<topic>\n{_data(about)}\n</topic>\n\n"
-            f"Items:\n<items>\n{_data(items)}\n</items>")
+    return (f"Topic:\n<topic>\n{prompt_data(about)}\n</topic>\n\n"
+            f"Items:\n<items>\n{prompt_data(items)}\n</items>")
 
 
 def write_brief(con, topic_id: int, run_id: int) -> int:
