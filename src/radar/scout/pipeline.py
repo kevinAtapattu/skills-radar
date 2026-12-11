@@ -207,9 +207,9 @@ def stage_digest(con, run_id: int, as_of: date, ctx: Context) -> None:
 
 
 def note_not_posting(ctx: Context, as_of: date) -> None:
-    """Log one info line when a live run can't post (no briefs, no digest)."""
+    """Log one warning when a live run can't post (no briefs, no digest)."""
     if ctx.mode == "live" and ctx.missing:
-        log.info("briefs and digest not sent for %s: %s not set", as_of, ", ".join(ctx.missing))
+        log.warning("briefs and digest not sent for %s: %s not set", as_of, ", ".join(ctx.missing))
 
 
 STAGE_FNS = {"collect": stage_collect, "cluster": stage_cluster, "signals": stage_signals,
@@ -233,7 +233,7 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
     `as_of` makes a new run but no new items or topics (each stage is idempotent).
 
     `security` selects the day's advisories (reads only). Only in live runs with
-    SLACK_BOT_TOKEN and both channels set (otherwise one info line is logged): `brief` writes
+    SLACK_BOT_TOKEN and both channels set (otherwise one warning is logged): `brief` writes
     briefs for the top `briefs_per_day` topics, and `digest` posts both Slack digests with
     `slack_client` (default `web_client()`). `digest_cfg` defaults to `load_digest_config()`.
     """

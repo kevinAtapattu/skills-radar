@@ -38,9 +38,9 @@ def test_canonical_never_returns_empty():
 
 def test_skill_aliases_file_is_flat_raw_to_canonical():
     aliases = load_aliases()
-    assert len(aliases) == 512  # 518 from the skill map, minus 6 loose entries (fix rounds 1-2)
+    assert len(aliases) == 511  # 518 from the skill map, minus 7 loose entries (fix rounds 1-2, final)
     assert not {"Llama", "AI Alignment", "LLM", "Programmer",
-                "Machine Learning Libraries", "DeepSeek-R1"} & aliases.keys()
+                "Machine Learning Libraries", "DeepSeek-R1", "Reactive architecture"} & aliases.keys()
     assert aliases["AI Agent"] == "AI Agents"
     assert all(isinstance(k, str) and isinstance(v, str) for k, v in aliases.items())
 

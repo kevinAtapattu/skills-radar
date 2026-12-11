@@ -255,7 +255,8 @@ def test_catalog_error_falls_back_to_no_coverage_with_one_warning(db, monkeypatc
 
     row = _score_row(db, run_id)
     assert row["coverage"] == "none" and row["breakdown"]["catalog_source"] is None
-    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"
+                and "catalog coverage" in r.getMessage()]  # not the "not sent" warning
     assert len(warnings) == 1 and "curator unreachable" in warnings[0].getMessage()
     run = db.execute("select finished_at from runs where run_id = %s", (run_id,)).fetchone()
     assert run["finished_at"] is not None
@@ -456,7 +457,7 @@ def test_backtest_never_briefs_or_posts(db, monkeypatch):
     (None, DIGEST_CFG["slack"]),
     ("xoxb-test", {"course_channel": "", "security_channel": "C-SEC"}),
 ])
-def test_live_run_without_slack_skips_the_digest_with_one_info_line(
+def test_live_run_without_slack_skips_the_digest_with_one_warning(
         db, monkeypatch, caplog, token, channels):
     """Briefs exist to be posted: without Slack, no brief is written (no LLM spend) either."""
     monkeypatch.setattr(cluster_mod, "ask_json", FakeLLM())
@@ -475,7 +476,7 @@ def test_live_run_without_slack_skips_the_digest_with_one_info_line(
     assert _rows(db, "briefs", run_id) == [] and llm.calls == 0
     assert _rows(db, "topic_scores", run_id)  # there was a topic to brief
     skipped = [r for r in caplog.records if "digest not sent" in r.getMessage()]
-    assert len(skipped) == 1 and skipped[0].levelname == "INFO"
+    assert len(skipped) == 1 and skipped[0].levelname == "WARNING"
 
 
 def test_rerun_of_a_sent_day_posts_nothing_new(db, monkeypatch):

@@ -84,13 +84,13 @@ def main(argv: list[str] | None = None) -> None:
     parser = _parser()
     args = parser.parse_args(argv)
     require_env("DATABASE_URL")
+    # Every subcommand: under `run` too, the "not sent" warning must reach the terminal.
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # not one line per HN page
     if args.command == "backtest":
         _backtest(args, parser)
         return
-    if args.command in ("trigger", "worker"):
-        logging.basicConfig(level=logging.INFO, stream=sys.stdout,
-                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-        logging.getLogger("httpx").setLevel(logging.WARNING)  # not one line per HN page
     if args.command == "trigger":
         print(f"run {asyncio.run(queues.trigger(args.as_of))} triggered")
         return

@@ -75,7 +75,7 @@ def save_items(con, run_id: int, items: list[RawItem]) -> int:
 def save_activity(con, rows: list[tuple[str, str, date, int]]) -> None:
     """Upsert `(source, external_id, day, comments)` rows into `item_activity`. Does not commit.
 
-    Rows whose item isn't stored (e.g. comments on stories below the HN filter) are
+    Rows whose item isn't stored (comments on stories from outside the collect window) are
     skipped; no placeholder item is created.
     """
     for source, external_id, day, comments in rows:
