@@ -90,6 +90,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.command in ("trigger", "worker"):
         logging.basicConfig(level=logging.INFO, stream=sys.stdout,
                             format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+        logging.getLogger("httpx").setLevel(logging.WARNING)  # not one line per HN page
     if args.command == "trigger":
         print(f"run {asyncio.run(queues.trigger(args.as_of))} triggered")
         return

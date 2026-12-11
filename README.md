@@ -23,6 +23,21 @@ Monthly, with new exports (adds new posts, updates old ones, tags only new posts
 uv run --env-file .env radar-refresh path/to/new_export.xls path/to/ig_analytics.db
 ```
 
+## Scout: run it
+
+Settings come from `.env` (see `.env.example`): `AUTHOR_SALT`, `ANTHROPIC_API_KEY`, `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` (without them no briefs or digests are sent), and optionally `GITHUB_TOKEN`, `CURATOR_*` or `CATALOG_CSV`, and `SCOUT_WEB_SEARCH`. In compose, `DATABASE_URL` and `REDIS_URL` are set to the `postgres` and `redis` services.
+
+```
+docker compose up -d --build                              # postgres, redis, scout-worker, scout-slack, scheduler
+docker compose run --rm scout-worker radar-scout init-db  # once, and after new migrations
+docker compose run --rm scout-worker radar-scout trigger  # start a live run now (the scheduler does it daily at 12:00 UTC)
+docker compose logs -f scout-worker                       # collect → cluster → signals → score → brief → digest
+```
+
+`radar-scout worker` consumes the queues and `radar-scout slack` handles the digest buttons; compose runs both (`scout-slack` keeps restarting until the two Slack tokens are set). Without Docker, `uv run --env-file .env radar-scout run` runs a whole day in-process, no Redis needed.
+
+Backtest (replays past days in `bt_*` schemas, keyword clustering, no LLM): `docker compose up -d postgres`, then `uv run --env-file .env radar-scout backtest --all`.
+
 ## Secrets
 
 Copy `.env.example` to `.env` and add the Claude API key. `.env` is gitignored. Commands that call Claude run with `uv run --env-file .env ...`.
