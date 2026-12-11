@@ -8,6 +8,9 @@ from radar.scout.collect import advisories, github, hn
 from radar.scout.items import save_activity, save_items
 
 SOURCES = ("hn", "ghsa", "github")
+# Sources whose counts are today's totals (GitHub stars have no history): collected by
+# default only in live runs, never in backfills or backtests.
+LIVE_ONLY_SOURCES = frozenset({"github"})
 USER_AGENT = "skills-radar-scout (IBM Skills Network topic scout)"
 
 

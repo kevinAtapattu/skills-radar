@@ -17,6 +17,7 @@ API = "https://api.github.com/search/repositories"
 PER_PAGE = 100
 MAX_RESULTS = 1000  # the search API returns at most 1,000 results per query, however many match
 TEXT_CHARS = 500
+MAX_WAIT = 120  # seconds; a later rate-limit reset fails the call instead of stalling it
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +60,11 @@ class _Searcher:
             self.waited = True
             reset = int(response.headers["X-RateLimit-Reset"])
             # The reset is a whole second; one more covers clock skew with GitHub.
-            self.sleep(max(reset - self.clock(), 0) + 1)
+            wait = max(reset - self.clock(), 0) + 1
+            if wait > MAX_WAIT:
+                raise RateLimited(f"GitHub search rate limit resets in {wait:.0f}s,"
+                                  f" over {MAX_WAIT}s: {url}")
+            self.sleep(wait)
             response = self.client.get(url, params=params, headers=self.headers)
             if _rate_limited(response):
                 raise RateLimited(f"GitHub search rate limit hit again after waiting: {url}")
@@ -115,8 +120,8 @@ def fetch(client: httpx.Client, start: datetime, end: datetime, min_stars: int,
 
     Follows pagination up to the search API's 1,000-result cap and splits windows with more
     matches. On a 403 or 429 with `X-RateLimit-Remaining: 0` it sleeps until
-    `X-RateLimit-Reset` (by `clock`, epoch seconds) once per call; a second limit raises
-    RateLimited. Sends GITHUB_TOKEN as a bearer token only when it is set.
+    `X-RateLimit-Reset` (by `clock`, epoch seconds) once per call; a second limit, or a reset
+    more than MAX_WAIT seconds away, raises RateLimited. Sends GITHUB_TOKEN as a bearer token only when it is set.
     """
     if start.tzinfo is None or end.tzinfo is None:
         raise ValueError(f"naive datetime in [{start}, {end}); pass timezone-aware (UTC) datetimes")

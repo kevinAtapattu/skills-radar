@@ -317,6 +317,30 @@ def test_backfill_collects_window_once_and_clusters_oldest_first(db):
     assert db.execute("select count(*) as n from topic_scores").fetchone()["n"] == 0
 
 
+def test_backfill_and_backtest_runs_never_collect_live_only_sources(db):
+    # GitHub stars are today's totals, so only live runs collect them by default.
+    assert "github" in pipeline.enabled_sources() and "github" in pipeline.LIVE_ONLY_SOURCES
+    client, requests = mock_client(respond)
+
+    pipeline.backfill(db, AS_OF, days=3, client=client, cluster_fn=lambda *a: None)
+    pipeline.run(db, AS_OF, mode="backtest", client=client, cluster_fn=lambda *a: None)
+
+    assert not [r for r in requests if r.url.path == "/search/repositories"]
+    assert {r.url.host for r in requests} == {"hn.algolia.com", "api.github.com"}  # advisories
+    assert all(set(r["sources_done"]) == {"hn", "ghsa"}
+               for r in db.execute("select sources_done from runs"))
+    assert db.execute("select count(*) as n from raw_items where source = 'github'"
+                      ).fetchone()["n"] == 0
+
+
+def test_backfill_collects_github_when_asked_explicitly(db):
+    client, requests = mock_client(empty)
+    pipeline.backfill(db, AS_OF, days=1, client=client, cluster_fn=lambda *a: None,
+                      sources=("hn", "github"))
+    assert [r.url.path for r in requests if r.url.host == "api.github.com"] == \
+        ["/search/repositories"]
+
+
 def test_backfill_items_qualify_as_their_comments_arrive(db, monkeypatch):
     """A story posted on day 1 with its comments on day 2 is clustered on day 2, not before."""
     seen = []

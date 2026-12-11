@@ -109,7 +109,8 @@ def test_licence_allow_list_is_in_scoring_config():
     from radar.common.config import load_config
     assert set(load_config("scoring")["osi_licences"]) == {
         "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MPL-2.0", "ISC", "GPL-3.0",
-        "LGPL-3.0", "AGPL-3.0", "Unlicense"}
+        "LGPL-3.0", "AGPL-3.0", "Unlicense", "GPL-2.0", "LGPL-2.1", "BSL-1.0", "EPL-2.0",
+        "0BSD", "Zlib", "MIT-0", "EUPL-1.2"}
 
 
 def test_learn_intent():

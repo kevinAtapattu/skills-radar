@@ -209,6 +209,21 @@ def test_rate_limit_sleeps_at_most_once_per_call_then_raises():
     assert len(requests) == 3
 
 
+def test_rate_limit_reset_beyond_the_cap_raises_without_sleeping():
+    fake = FakeTime(now=1_000.0)
+    client, requests = mock_client(lambda r: limited(reset=1_000 + github.MAX_WAIT))
+    with pytest.raises(github.RateLimited, match="resets in"):
+        github.fetch(client, DEC_9, DEC_10, min_stars=50, clock=fake.clock, sleep=fake.sleep)
+    assert fake.sleeps == [] and len(requests) == 1
+
+    # Just inside the cap (reset + 1s margin = 120s) still waits.
+    fake = FakeTime(now=1_000.0)
+    responses = iter([limited(reset=1_000 + github.MAX_WAIT - 1), httpx.Response(200, json=load())])
+    client, _ = mock_client(lambda r: next(responses))
+    github.fetch(client, DEC_9, DEC_10, min_stars=50, clock=fake.clock, sleep=fake.sleep)
+    assert fake.sleeps == [github.MAX_WAIT] == [120]
+
+
 def test_other_403_raises_without_sleeping():
     fake = FakeTime()
     client, _ = mock_client(lambda r: httpx.Response(

@@ -1,5 +1,6 @@
-"""Plain text from collected HTML (HN story text is stored as raw HTML)."""
+"""Plain text from collected HTML (HN story text is stored as raw HTML), and escaping."""
 import html
+import json
 import re
 
 # The tags HN uses in story text (and a few common ones). Only these are stripped, so text
@@ -18,3 +19,8 @@ def plain(s: str | None, limit: int | None = None) -> str:
 def slack_escape(s: str) -> str:
     """Escape the three characters Slack mrkdwn treats as control characters."""
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def prompt_data(x) -> str:
+    """`x` as JSON with `<` escaped, so collected text can't close a prompt's data tags."""
+    return json.dumps(x, ensure_ascii=False).replace("<", "\\u003c")

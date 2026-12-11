@@ -6,7 +6,6 @@ writes only the prose (why it's rising, who, lab outline) from the topic's store
 number and the catalog coverage come from `topic_scores` in `render_brief`, never from the LLM.
 Nothing here posts to Slack.
 """
-import json
 import os
 import re
 from datetime import UTC, datetime, time, timedelta
@@ -15,7 +14,7 @@ from pathlib import Path
 from psycopg.types.json import Jsonb
 
 from radar.common.llm import ask_json, research
-from radar.scout.text import plain
+from radar.scout.text import plain, prompt_data
 from radar.scout.text import slack_escape as esc
 
 # Repo root is three levels above src/radar/scout/, so this works from any cwd.
@@ -105,15 +104,10 @@ def _items(con, topic_id: int, run_id: int) -> list[dict]:
              "url": r["url"], "text": plain(r["text"], TEXT_CHARS)} for r in rows]
 
 
-def _data(x) -> str:
-    """`x` as JSON with `<` escaped, so item text can't close the prompt's data tags."""
-    return json.dumps(x, ensure_ascii=False).replace("<", "\\u003c")
-
-
 def _brief_prompt(topic: dict, items: list[dict]) -> str:
     about = {"name": topic["name"], "description": topic["description"] or ""}
-    return (f"Topic:\n<topic>\n{_data(about)}\n</topic>\n\n"
-            f"Items:\n<items>\n{_data(items)}\n</items>")
+    return (f"Topic:\n<topic>\n{prompt_data(about)}\n</topic>\n\n"
+            f"Items:\n<items>\n{prompt_data(items)}\n</items>")
 
 
 def write_brief(con, topic_id: int, run_id: int) -> int:

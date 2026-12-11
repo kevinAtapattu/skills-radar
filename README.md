@@ -38,7 +38,7 @@ docker compose logs -f scout-worker                       # collect → cluster 
 
 If a run stops (failed job in the worker logs, `runs.finished_at` empty), fix the cause and run `radar-scout trigger --as-of <day>`; it starts a new run and never posts twice.
 
-Sources: Hacker News stories, GitHub Advisory Database advisories, and new GitHub repositories with at least `github.min_stars` stars (`config/sources.yaml`). GitHub repos are collected in live runs only; backtests replay Hacker News alone, since GitHub has no star history.
+Sources: Hacker News stories, GitHub Advisory Database advisories, and new GitHub repositories with at least `github.min_stars` stars (`config/sources.yaml`). GitHub repos are collected in live runs only (`backfill` and backtests leave them out unless sources are given explicitly), since GitHub has no star history.
 
 Backtest (replays past days in `bt_*` schemas, keyword clustering, no LLM): `docker compose up -d postgres`, then `uv run --env-file .env radar-scout backtest --all`.
 
