@@ -5,6 +5,7 @@ A fake WebClient records every call; Slack is never called.
 import threading
 from datetime import UTC, date, datetime, time, timedelta
 
+import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
@@ -581,3 +582,66 @@ def test_two_runs_of_the_same_day_wait_for_each_other(db, db_url):
         other.close()
         worker.join(5)
     assert not worker.is_alive() and len(client.calls) == 1
+
+
+# --- fix round 2 -------------------------------------------------------------------------
+
+def test_precomputed_alerts_are_rechecked_under_the_day_lock(db):
+    """The pipeline selects alerts before send_digests takes the lock. Run B of the same day
+    computed them while run A was still posting: B must not post A's advisories again."""
+    run_a = start_run(db, AS_OF, "live")
+    _advisory(db, run_a)
+    run_b = start_run(db, AS_OF, "live")
+    db.commit()
+    alerts_b = select_alerts(db, run_b, AS_OF, CFG["ghsa"])  # before A has posted
+    assert [a["ghsa_id"] for a in alerts_b] == ["GHSA-aaaa-bbbb-cccc"]
+    send_digests(db, run_a, AS_OF, FakeClient(), CFG)
+    client = FakeClient()
+
+    result = send_digests(db, run_b, AS_OF, client, CFG, alerts=alerts_b, news=[])
+
+    assert client.calls == [] and result["posted"] is False
+    assert _sends(db, run_b) == []
+
+
+class UnlockFails:
+    """A connection whose advisory unlock fails, as on a connection that died mid-send."""
+
+    def __init__(self, con):
+        self._con = con
+
+    def __getattr__(self, name):
+        return getattr(self._con, name)
+
+    def execute(self, query, *args, **kwargs):
+        if "pg_advisory_unlock" in str(query):
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        return self._con.execute(query, *args, **kwargs)
+
+
+def test_a_failed_unlock_does_not_replace_the_original_error(db, monkeypatch, caplog):
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+    monkeypatch.setattr(digest, "topic_line", lambda *a: (_ for _ in ()).throw(
+        KeyError("render bug")))
+    try:
+        with pytest.raises(KeyError, match="render bug"):
+            send_digests(UnlockFails(db), run_id, AS_OF, FakeClient(), CFG)
+        assert any(r.levelname == "WARNING" and "unlock" in r.getMessage()
+                   for r in caplog.records)
+    finally:
+        db.rollback()
+        db.execute("select pg_advisory_unlock_all()")
+        db.commit()
+
+
+def test_a_failed_unlock_after_success_is_only_logged(db, caplog):
+    run_id, _ = _course_day(db, n_topics=1, n_briefs=0)
+    try:
+        result = send_digests(UnlockFails(db), run_id, AS_OF, FakeClient(), CFG)
+        assert result["posted"] is True
+        assert any(r.levelname == "WARNING" and "unlock" in r.getMessage()
+                   for r in caplog.records)
+    finally:
+        db.rollback()
+        db.execute("select pg_advisory_unlock_all()")
+        db.commit()

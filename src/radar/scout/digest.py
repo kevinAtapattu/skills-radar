@@ -17,7 +17,13 @@ from slack_sdk.errors import SlackClientError
 from radar.common import slack
 from radar.common.config import load_config
 from radar.scout.brief import render_brief
-from radar.scout.security import alert_text, security_news, select_alerts, send_payload
+from radar.scout.security import (
+    alert_text,
+    recheck_alerts,
+    security_news,
+    select_alerts,
+    send_payload,
+)
 from radar.scout.text import slack_escape as esc
 
 RECENT = 3          # mentions in days 0-2 (as_of - 2 .. as_of), as in score.py
@@ -341,6 +347,8 @@ def _prepare(con, run_id: int, as_of: date, cfg: dict, alerts, news) -> dict:
     else:
         if alerts is None:
             alerts = select_alerts(con, run_id, as_of, cfg.get("ghsa"))
+        else:  # computed before the lock: drop what another run of the day posted since
+            alerts = recheck_alerts(con, alerts, as_of)
         if news is None:
             news = security_news(con, run_id, as_of, cfg.get("ghsa"), alerts=alerts)
         sent_news = {r["topic_id"] for r in con.execute(
@@ -366,8 +374,10 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
     `cfg` is `load_digest_config()`'s shape. Course topics come from `select_topics`; the
     first message lists every one (course_blocks), and each topic with a brief in this run
     gets the rendered brief as a threaded reply. Alerts and "in the news" topics default to
-    `select_alerts` and `security_news`, and go in one security message; a news topic already
-    posted in an earlier run is left out, so each is listed once.
+    `select_alerts` and `security_news`, and go in one security message. Alerts and news
+    passed in (computed before the lock, as the pipeline does) are re-checked under it: an
+    advisory or news topic already posted by any run up to `as_of`, including another run of
+    the same day, is left out, so each is posted once.
 
     Order: every `sends` row (`status` 'pending', with `score_at_send`, `mentions_at_send`
     and, for advisories, `payload = send_payload(alert)`) is stored and committed in one
@@ -424,6 +434,15 @@ def send_digests(con, run_id: int, as_of: date, client, cfg: dict,
             raise errors[0]
         return {**_counts(con, run_id), "posted": bool(digests)}
     finally:
+        _unlock(con, lock)
+
+
+def _unlock(con, lock: tuple[int, int]) -> None:
+    """Release the day's lock. On a dead connection this fails; it is only logged, so an
+    error already propagating isn't replaced (the server drops the lock with the session)."""
+    try:
         con.rollback()
         con.execute("select pg_advisory_unlock(%s, %s)", lock)
         con.commit()
+    except Exception as e:
+        log.warning("digest lock %s not released (unlock failed): %s", lock, e)
