@@ -1,8 +1,9 @@
 You sort tech news items into topics for IBM Skills Network, which makes tech courses and labs.
 The topics feed a weekly list of rising subjects that data scientists review for new courses.
 
-You get a list of known topics ({topic_id, name, aliases}) and a list of items ({item_id, title, text}).
-Items are Hacker News stories; `text` is a short excerpt and is often empty. Judge each item by its main subject.
+You get a list of known topics ({topic_id, name, aliases}) and a list of items ({item_id, source, title, text}).
+Items are Hacker News stories (`source` hn) and new GitHub repositories (`source` github). For a story, `text` is a short excerpt and is often empty.
+For a repository, `title` is "owner/repo: description" and `text` is its description; the repository itself is the subject. Judge each item by its main subject.
 
 Return exactly one entry per item, with its item_id:
 

@@ -1,7 +1,8 @@
 """The in-process pipeline (`pipeline.run`, `pipeline.backfill`) and the `radar-scout` CLI.
 
-HN and GHSA answers come from the recorded fixtures in tests/fixtures/ (see
-.superpowers/sdd/2026-12-10-topic-scout/fixtures/README.md); the LLM is stubbed.
+HN, GHSA and GitHub search answers come from the recorded fixtures in tests/fixtures/ (see
+.superpowers/sdd/2026-12-10-topic-scout/fixtures/README.md and tests/scout/test_github.py);
+the LLM is stubbed.
 """
 import json
 import re
@@ -33,7 +34,12 @@ def stories():
     return page
 
 
+NO_REPOS = {"total_count": 0, "incomplete_results": False, "items": []}
+
+
 def respond(request):
+    if request.url.path == "/search/repositories":  # repos created 2025-12-09, >= 50 stars
+        return httpx.Response(200, json=load("github/search_page.json"))
     if request.url.host == "api.github.com":
         return httpx.Response(200, json=load("ghsa/page1.json"))  # no Link header: one page
     if request.url.path.endswith("/search"):  # prior_mentions
@@ -54,6 +60,8 @@ def mock_client(handler=respond):
 
 
 def empty(request):
+    if request.url.path == "/search/repositories":
+        return httpx.Response(200, json=NO_REPOS)
     if request.url.host == "api.github.com":
         return httpx.Response(200, json=[])
     return httpx.Response(200, json={"hits": [], "nbHits": 0})
@@ -142,11 +150,14 @@ def test_run_end_to_end_with_fixtures(db, monkeypatch):
 
     run = db.execute("select * from runs where run_id = %s", (run_id,)).fetchone()
     assert run["mode"] == "live" and run["as_of"] == AS_OF and run["finished_at"] is not None
-    assert set(run["sources_done"]) == {"hn", "ghsa"}
-    scores = db.execute("select t.name, s.priority from topic_scores s join topics t"
+    assert set(run["sources_done"]) == {"hn", "ghsa", "github"}
+    scores = db.execute("select t.name, s.priority, s.breakdown from topic_scores s join topics t"
                         " using (topic_id) where s.run_id = %s", (run_id,)).fetchall()
     assert [s["name"] for s in scores] == ["Nostr Relays"]
     assert scores[0]["priority"] > 0
+    # The stub puts the HN stories and GitHub repos in one topic: two sources, licence check.
+    assert scores[0]["breakdown"]["urgency"]["sources"] == ["github", "hn"]
+    assert scores[0]["breakdown"]["relevance"]["third_check"] == "licence"
     # prior_fn is bound to the same client: one Algolia count for the new topic (nbHits 99).
     topic = db.execute("select prior_year_mentions from topics").fetchone()
     assert topic["prior_year_mentions"] == 99
@@ -315,6 +326,8 @@ def test_backfill_items_qualify_as_their_comments_arrive(db, monkeypatch):
     commented = datetime(2025, 12, 9, 12, tzinfo=UTC)
 
     def handler(request):
+        if request.url.path == "/search/repositories":
+            return httpx.Response(200, json=NO_REPOS)
         if request.url.host == "api.github.com":
             return httpx.Response(200, json=[])
         if request.url.params.get("tags") == "comment":

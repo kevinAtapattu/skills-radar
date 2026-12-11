@@ -125,8 +125,33 @@ def test_brief_shows_at_most_30_items_with_plain_title_and_300_char_excerpt(db, 
 
     shown = _shown_items(fake.calls[0]["prompt"])
     assert [i["item_id"] for i in shown] == ids[:30]  # newest 30
-    assert shown[0] == {"item_id": ids[0], "title": "Jev & friends",
+    assert shown[0] == {"item_id": ids[0], "source": "hn", "title": "Jev & friends",
                         "url": "https://example.com/s0", "text": "x" * 300}
+
+
+def test_brief_items_carry_their_source(db, monkeypatch):
+    run_id, tid, ids = _setup(db, n_items=1)
+    save_items(db, run_id, [RawItem(
+        source="github", external_id="acme/jev", url="https://github.com/acme/jev",
+        title="acme/jev: A typed decision model", text="A typed decision model",
+        created_at=END - timedelta(minutes=5), metrics={"stars": 80, "license": "MIT"},
+        author_hash=None)])
+    repo = db.execute("select item_id from raw_items where source = 'github'").fetchone()["item_id"]
+    db.execute("insert into item_topics (item_id, topic_id) values (%s, %s)", (repo, tid))
+    db.commit()
+    fake = FakeLLM(_reply([repo, ids[0]]))
+    monkeypatch.setattr(brief, "ask_json", fake)
+
+    write_brief(db, tid, run_id)
+
+    shown = _shown_items(fake.calls[0]["prompt"])
+    assert [(i["item_id"], i["source"]) for i in shown] == [(repo, "github"), (ids[0], "hn")]
+
+
+def test_brief_prompt_covers_hn_and_github():
+    system = (brief.PROMPTS / f"{brief.BRIEF_PROMPT}.md").read_text()
+    assert "Items are Hacker News stories from" not in system
+    assert "GitHub repositories" in system and "{item_id, source, title, url, text}" in system
 
 
 def test_brief_with_fewer_than_two_cited_sources_is_stored_with_note(db, monkeypatch):

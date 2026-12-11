@@ -1,4 +1,4 @@
 hn: {enabled: true, min_points: 20, min_comments: 10}  # applied at clustering (comments received by as_of; points only in live runs), not at collection
 ghsa: {enabled: true, ecosystems: [pip, npm], severities: [high, critical]}
-github: {enabled: false}
+github: {enabled: true, min_stars: 50}  # repos created in the collect window; live runs only (no star history to replay)
 slack: {course_channel: "", security_channel: ""}

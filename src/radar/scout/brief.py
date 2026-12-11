@@ -65,7 +65,7 @@ returning brief_id
 
 # The topic's items from days 0-6 of the run, nothing after `as_of`, newest first.
 _ITEMS = """
-select r.item_id, r.title, r.url, r.text from item_topics it
+select r.item_id, r.source, r.title, r.url, r.text from item_topics it
 join raw_items r using (item_id)
 where it.topic_id = %(topic_id)s and r.created_at >= %(start)s and r.created_at < %(end)s
 order by r.created_at desc, r.item_id desc
@@ -101,8 +101,8 @@ def _items(con, topic_id: int, run_id: int) -> list[dict]:
     end = datetime.combine(as_of + timedelta(days=1), time(), UTC)
     rows = con.execute(_ITEMS, {"topic_id": topic_id, "start": end - timedelta(days=DAYS),
                                 "end": end, "limit": MAX_ITEMS}).fetchall()
-    return [{"item_id": r["item_id"], "title": plain(r["title"]), "url": r["url"],
-             "text": plain(r["text"], TEXT_CHARS)} for r in rows]
+    return [{"item_id": r["item_id"], "source": r["source"], "title": plain(r["title"]),
+             "url": r["url"], "text": plain(r["text"], TEXT_CHARS)} for r in rows]
 
 
 def _data(x) -> str:

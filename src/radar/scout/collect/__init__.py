@@ -4,10 +4,10 @@ from datetime import UTC, date, datetime, time, timedelta
 import httpx
 
 from radar.common.config import load_config
-from radar.scout.collect import advisories, hn
+from radar.scout.collect import advisories, github, hn
 from radar.scout.items import save_activity, save_items
 
-SOURCES = ("hn", "ghsa")
+SOURCES = ("hn", "ghsa", "github")
 USER_AGENT = "skills-radar-scout (IBM Skills Network topic scout)"
 
 
@@ -44,6 +44,9 @@ def collect(con, run_id: int, source: str, as_of: date,
         if source == "hn":
             items = hn.fetch_stories(client, start, end)
             activity = hn.fetch_comment_counts(client, start, end)
+        elif source == "github":
+            items = github.fetch(client, start, end, settings["min_stars"])
+            activity = []
         else:
             items = advisories.fetch(client, start, end,
                                      settings["ecosystems"], settings["severities"])

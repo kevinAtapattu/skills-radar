@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 
@@ -14,11 +15,11 @@ NOON = datetime(2026, 12, 9, 12, tzinfo=UTC)
 
 
 def _story(db, run_id, ext, *, title="A story", text="", url=None, points=0,
-           created=NOON, comments=(), source="hn"):
+           created=NOON, comments=(), source="hn", metrics=None):
     """Store one item and its `(day, count)` comment activity; return its item_id."""
     save_items(db, run_id, [RawItem(source=source, external_id=ext, url=url, title=title,
-                                    text=text, created_at=created, metrics={"points": points},
-                                    author_hash=None)])
+                                    text=text, created_at=created,
+                                    metrics=metrics or {"points": points}, author_hash=None)])
     save_activity(db, [(source, ext, day, n) for day, n in comments])
     return db.execute("select item_id from raw_items where source = %s and external_id = %s",
                       (source, ext)).fetchone()["item_id"]
@@ -277,3 +278,83 @@ def test_prompt_says_new_model_generations_are_new_topics():
     system = cluster_mod.PROMPT_FILE.read_text()
     assert "without version numbers" not in system
     assert "GPT-5" in system and "Llama 4" in system
+
+
+def _repo(db, run_id, full_name, stars, **kw):
+    """A GitHub repo item with `stars` and no comments; return its item_id."""
+    return _story(db, run_id, full_name, source="github", title=f"{full_name}: A tool",
+                  url=f"https://github.com/{full_name}",
+                  metrics={"stars": stars, "license": "MIT", "topics": [], "language": "Python"},
+                  **kw)
+
+
+def test_github_repos_qualify_by_stars_in_any_mode(db, monkeypatch):
+    for mode in ("backtest", "live"):
+        run_id = start_run(db, AS_OF, mode)
+        starred = _repo(db, run_id, f"acme/starred-{mode}", 50)    # github.min_stars is 50
+        _repo(db, run_id, f"acme/quiet-{mode}", 49)
+        _repo(db, run_id, f"acme/future-{mode}", 500, created=NOON + timedelta(days=1))
+        db.commit()
+        llm = FakeLLM()
+        monkeypatch.setattr(cluster_mod, "ask_json", llm)
+
+        cluster(db, run_id, AS_OF, Prior())
+
+        assert _ids(llm.calls[0]) == [starred], mode
+
+
+def test_hn_rules_are_unchanged_by_github(db, monkeypatch):
+    run_id = start_run(db, AS_OF, "backtest")
+    _story(db, run_id, "starry-hn", metrics={"points": 5, "stars": 500})  # stars mean nothing on HN
+    hot = _hot(db, run_id, "hot")
+    db.commit()
+    llm = FakeLLM()
+    monkeypatch.setattr(cluster_mod, "ask_json", llm)
+
+    cluster(db, run_id, AS_OF, Prior())
+
+    assert _ids(llm.calls[0]) == [hot]
+
+
+def test_url_inheritance_crosses_sources(db, monkeypatch):
+    langgraph = _topic(db, "LangGraph", NOON - timedelta(days=2))
+    run_id = start_run(db, AS_OF, "live")
+    repo = _repo(db, run_id, "acme/langgraph", 900, created=NOON - timedelta(days=1))
+    db.execute("insert into item_topics values (%s, %s)", (repo, langgraph))
+    # An HN story linking the repo, and a repo an earlier HN story linked.
+    story = _hot(db, run_id, "story", url="https://www.github.com/acme/langgraph/")
+    jev = _topic(db, "Jev", NOON - timedelta(days=3))
+    db.execute("update raw_items set url = %s, url_norm = %s where external_id = 'old-Jev'",
+               ("https://github.com/acme/jev", "https://github.com/acme/jev"))
+    new_repo = _repo(db, run_id, "acme/jev", 120)
+    db.commit()
+
+    def no_llm(*args, **kwargs):
+        raise AssertionError("the LLM must not be called")
+
+    monkeypatch.setattr(cluster_mod, "ask_json", no_llm)
+    result = cluster(db, run_id, AS_OF, Prior())
+
+    assert result == {"assigned": 2, "created": 0, "dropped": 0, "unassigned": 0}
+    got = _assignments(db)
+    assert (got[story], got[new_repo]) == (langgraph, jev)
+
+
+def test_cluster_prompt_carries_each_items_source(db, monkeypatch):
+    run_id = start_run(db, AS_OF, "live")
+    story = _hot(db, run_id, "story")
+    repo = _repo(db, run_id, "acme/jev", 120)
+    db.commit()
+    llm = FakeLLM()
+    monkeypatch.setattr(cluster_mod, "ask_json", llm)
+
+    cluster(db, run_id, AS_OF, Prior())
+
+    shown = json.loads(re.search(r"<items>\n(.*)\n</items>", llm.calls[0], re.S).group(1))
+    assert {i["item_id"]: i["source"] for i in shown} == {story: "hn", repo: "github"}
+
+
+def test_cluster_prompt_covers_hn_and_github():
+    system = cluster_mod.PROMPT_FILE.read_text()
+    assert "Items are Hacker News stories;" not in system
+    assert "GitHub repositories" in system and "`source`" in system
