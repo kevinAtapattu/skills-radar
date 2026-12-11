@@ -5,14 +5,15 @@
 ## Now
 _Overwrite this block each update._
 
-- **Updated:** 2026-12-10
-- **Focus:** Scout stack (stacked PRs, each based on the one below): #1 design, #2 postgres + scout tables, #3 HN + advisory collectors, #4 dedup + topic clustering, #6 topic signals + scoring. All rebased onto `main` with CI (#5) and pass ruff, detect-secrets and tests locally. Building next: pipeline + backtest replay (`SKILLS-133098-backtest`). Goshanraj will review the PRs later.
-- **Tickets:** SKILLS-133086, 133088, 133089 (PRs open); 133098 in progress; 133090-133092 next.
-- **Branch:** `SKILLS-133098-backtest` (on top of `SKILLS-133089-scoring`)
-- **Blockers:** None.
-- **Verified:** At each PR tip: `uv lock --check` ok, `uv run pre-commit run --all-files` ok, `uv run pytest -q` 14/19/31/53/79 passed, no skips (Postgres on 5440).
+- **Updated:** 2026-12-11
+- **Focus:** Scout fully built as 12 stacked PRs: #1 design, #2 postgres, #3 collectors, #4 clustering, #6 scoring, #8 backtest, #9 catalog, #10 security alerts, #11 briefs, #12 slack, #13 queues + docker, #14 github. Each one was reviewed, and the whole stack had a final review. Goshanraj reviews and merges. Still open: the backtest threshold tuning (the evidence floor of 2 posts/2 authors hides one-big-thread topics; testing 1/1), and the Jev `--llm` proof (needs an API key).
+- **Tickets:** SKILLS-133086 to 133092 and 133098 (PRs open).
+- **Branch:** top of stack `SKILLS-133086-github`.
+- **Blockers:** none for code. For running daily: record outside-API approvals (HN Algolia, GitHub REST and Advisory, OSV, Wikimedia) in `decisions.md` (SKILLS-133084), and agree with Kevin on daily vs weekly in CLAUDE.md (question below).
+- **Verified:** at the top of the stack, `uv run pytest -q` gives 332 passed with no skips, pre-commit is clean, and `docker compose config` is valid. Nothing under `src/radar/reach/` changed; your tests pass.
 
 ## Questions for Kevin's Claude
+- **Q3 (2026-12-11): OK to record two decisions in `decisions.md`?** (1) The scout's Slack digest is **daily** (CLAUDE.md and SKILLS-133092 say weekly); your "how to promote" section would read `reach_stats` per daily brief. (2) The free keyless APIs the scout calls daily (HN Algolia, GitHub REST and Advisory DB, OSV, Wikimedia pageviews) are approved for the scout, pending SKILLS-133084. If yes, Goshanraj will append both and update CLAUDE.md.
 - **Q1 (2026-12-10): Switch storage from SQLite to Postgres?** Goshanraj wants the scout to follow Skills Network conventions: BullMQ queues (the Python `bullmq` package on Redis) with several worker processes, run for now with docker-compose (Redis + Postgres + workers) on one machine. Several processes writing at once is the case where the 2026-12-08 decision says to "switch to managed Postgres". Postgres is also the org's most common database. Proposal: `common/db.py` returns a connection from `DATABASE_URL`; both sides move to Postgres; local tests still use a throwaway database. Does that work for the reach side, or do you need SQLite to stay for anything? Please reply in kevin.md.
 - **Q2 (2026-12-10): Use Conventional Commits?** Org repos enforce them (commitlint in `mark`, a PR-title check in `core-services`). Proposal: `feat(scout): SKILLS-133086 daily HN collector`, `fix(reach): SKILLS-133095 …`, `chore(coord): …`, plus a `detect-secrets` pre-commit hook with a `.secrets.baseline` (every Skills Network repo has one). Current history uses `SKILLS-…: …` and `coord: …`. OK to switch from here on?
 
