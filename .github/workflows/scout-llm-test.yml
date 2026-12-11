@@ -1,0 +1,114 @@
+# Throwaway: runs the scout with the real Claude key. Delete this branch after the test.
+name: Scout LLM test
+
+on:
+  push:
+    branches: [scout-llm-test]
+
+permissions:
+  contents: read
+
+env:
+  DATABASE_URL: postgresql://radar:radar@localhost:5432/radar # pragma: allowlist secret
+  AUTHOR_SALT: ci-llm-test
+  ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  live-day:
+    name: Live day (yesterday) with briefs
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: radar
+          POSTGRES_PASSWORD: radar # pragma: allowlist secret
+          POSTGRES_DB: radar
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U radar" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Proposed evidence floor (1 post, 1 author)
+        run: |
+          sed -i 's/^min_items: 2/min_items: 1/; s/^min_authors: 2/min_authors: 1/' config/scoring.yaml
+          grep -E "min_(items|authors)" config/scoring.yaml
+      - run: uv run radar-scout init-db
+      - name: Backfill 30 days
+        run: uv run radar-scout backfill --as-of "$(date -u -d yesterday +%F)" --days 30
+      - name: Live run for yesterday
+        run: uv run radar-scout run --as-of "$(date -u -d yesterday +%F)"
+      - name: Ranked topics and three briefs
+        run: |
+          uv run python - <<'PY'
+          import os
+          from radar.common.db import connect
+          from radar.scout.brief import render_brief, write_brief
+
+          con = connect()
+          run = con.execute("select run_id, as_of from runs where mode = 'live' order by run_id desc limit 1").fetchone()
+          rows = con.execute(
+              "select s.*, t.name, t.topic_type from topic_scores s join topics t using (topic_id)"
+              " where s.run_id = %s order by s.priority desc", (run["run_id"],)).fetchall()
+          alerts = con.execute("select count(*) as n from raw_items where source = 'ghsa'").fetchone()["n"]
+          out = [f"# Live day {run['as_of']}: {len(rows)} topics scored ({alerts} advisories collected)", "",
+                 "| # | topic | type | priority | N | U | R | T | stage | labels |",
+                 "|---|---|---|---|---|---|---|---|---|---|"]
+          for i, r in enumerate(rows[:30], 1):
+              out.append(f"| {i} | {r['name']} | {r['topic_type']} | {r['priority']:.3f} | {r['n']:.2f} | {r['u']:.2f} "
+                         f"| {r['r']:.2f} | {r['t']:.2f} | {r['stage']} | {', '.join(r['labels'] or [])} |")
+          for r in rows[:3]:
+              brief_id = write_brief(con, r["topic_id"], run["run_id"])
+              con.commit()
+              body = con.execute("select body from briefs where brief_id = %s", (brief_id,)).fetchone()["body"]
+              text = render_brief({"name": r["name"], "topic_type": r["topic_type"]}, r, body, [])
+              out += ["", f"## Brief: {r['name']}", "```", text, "```"]
+          report = "\n".join(out) + "\n"
+          open("live-day.md", "w").write(report)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-day
+          path: live-day.md
+
+  jev-proof:
+    name: Jev backtest with Claude clustering
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: radar
+          POSTGRES_PASSWORD: radar # pragma: allowlist secret
+          POSTGRES_DB: radar
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U radar" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Proposed evidence floor (1 post, 1 author)
+        run: |
+          sed -i 's/^min_items: 2/min_items: 1/; s/^min_authors: 2/min_authors: 1/' config/scoring.yaml
+          grep -E "min_(items|authors)" config/scoring.yaml
+      - run: uv run radar-scout init-db
+      - name: Backtest 2026-09-08 to 2026-09-22 with --llm
+        run: uv run radar-scout backtest --from 2026-09-08 --to 2026-09-22 --llm
+      - name: Report to summary
+        if: always()
+        run: |
+          for f in backtest/report*.md; do [ -f "$f" ] && cat "$f" >> "$GITHUB_STEP_SUMMARY"; done
+          ls backtest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jev-proof
+          path: backtest/report*.md
