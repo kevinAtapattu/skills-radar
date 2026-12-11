@@ -13,6 +13,10 @@ the brief or deep dive and posts it in the topic's thread (`slack_app.run_job`),
 there. Stage work is blocking, so it runs in a thread and the event loop stays free to renew
 job locks. After each job, and every minute while idle, the worker touches HEARTBEAT for the
 container's liveness check.
+
+The worker checks AUTHOR_SALT and ANTHROPIC_API_KEY when it starts. A job that still exits
+(`require_env` raises SystemExit, e.g. a button job without SLACK_BOT_TOKEN) fails as a
+RuntimeError: only that job fails, never the worker's event loop and the jobs running with it.
 """
 import asyncio
 import logging
@@ -22,6 +26,7 @@ from pathlib import Path
 from bullmq import Worker
 
 from radar.common import slack
+from radar.common.config import require_env
 from radar.common.db import connect
 from radar.scout import pipeline, queues, slack_app
 from radar.scout.collect import make_client
@@ -55,8 +60,16 @@ def run_stage(stage: str, data: dict) -> list[tuple[str, dict]]:
     """Run one `stage` job on a connection of its own; return the jobs to queue next.
 
     The connection is closed after the job whatever happens, so nothing (an open
-    transaction, a session advisory lock left by a failed unlock) outlives it.
+    transaction, a session advisory lock left by a failed unlock) outlives it. SystemExit
+    (a missing environment variable) is raised as RuntimeError, so it fails only this job.
     """
+    try:
+        return _run_stage(stage, data)
+    except SystemExit as e:
+        raise RuntimeError(str(e)) from e
+
+
+def _run_stage(stage: str, data: dict) -> list[tuple[str, dict]]:
     con = connect()
     try:
         if stage == "brief" and "kind" in data:  # a Slack button's brief or deep dive
@@ -123,7 +136,12 @@ def _on_failed(stage: str):
 
 
 async def main(stop: asyncio.Event | None = None) -> None:
-    """Consume every scout queue until `stop` is set (default: on SIGTERM or SIGINT)."""
+    """Consume every scout queue until `stop` is set (default: on SIGTERM or SIGINT).
+
+    Exits at once naming AUTHOR_SALT or ANTHROPIC_API_KEY when either is unset (collect and
+    cluster need them).
+    """
+    require_env("AUTHOR_SALT", "ANTHROPIC_API_KEY")
     if stop is None:
         stop = asyncio.Event()
         loop = asyncio.get_running_loop()

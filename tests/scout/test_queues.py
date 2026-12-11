@@ -28,6 +28,7 @@ WEEK = 7 * 24 * 60 * 60
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
     monkeypatch.setenv("AUTHOR_SALT", "test-salt")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")  # pragma: allowlist secret
     monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
     monkeypatch.delenv("REDIS_URL", raising=False)
 
@@ -91,15 +92,25 @@ def test_queue_names_follow_core_services():
     assert queues.JOB_OPTS == {"removeOnComplete": {"age": WEEK}, "removeOnFail": {"age": WEEK}}
 
 
-def test_job_options_retry_only_collect_and_generate_ids():
-    collect, cluster = queues.job_opts("collect"), queues.job_opts("cluster")
+def test_job_options_retry_only_collect_and_give_one_id_per_run_and_stage():
+    collect = queues.job_opts("collect", {"run_id": 4, "source": "hn"})
+    cluster = queues.job_opts("cluster", {"run_id": 4})
 
     assert collect["attempts"] == 3
     assert collect["backoff"] == {"type": "exponential", "delay": 30000}
     assert "attempts" not in cluster and "backoff" not in cluster
     for opts in (collect, cluster):
         assert opts["removeOnComplete"] == {"age": WEEK} and opts["removeOnFail"] == {"age": WEEK}
-    assert collect["jobId"] != cluster["jobId"] != queues.job_opts("cluster")["jobId"]
+    assert (collect["jobId"], cluster["jobId"]) == ("collect-hn-4", "cluster-4")
+    assert queues.job_opts("digest", {"run_id": 4})["jobId"] == "digest-4"
+
+
+def test_button_jobs_get_generated_ids():
+    job = {"kind": "brief", "topic_id": 1, "run_id": 4, "send_id": 3}
+
+    first, second = queues.job_opts("brief", job), queues.job_opts("brief", job)
+
+    assert first["jobId"] != second["jobId"] and ":" not in first["jobId"]
 
 
 def test_redis_url_defaults_to_localhost(monkeypatch):
@@ -121,6 +132,14 @@ def test_trigger_enqueues_one_collect_per_source(db, opened, redis_url):
         assert j.data == {"run_id": run_id, "source": j.data["source"]}
         assert j.opts["attempts"] == 3 and j.opts["removeOnComplete"] == {"age": WEEK}
     assert all(c.closed for c in opened)
+
+
+def test_trigger_needs_author_salt(monkeypatch):
+    monkeypatch.delenv("AUTHOR_SALT")
+    monkeypatch.setattr(queues, "connect", lambda: pytest.fail("no run without AUTHOR_SALT"))
+
+    with pytest.raises(SystemExit, match="AUTHOR_SALT"):
+        asyncio.run(queues.trigger(AS_OF))
 
 
 def test_trigger_defaults_to_yesterday_utc(db, opened, redis_url):
@@ -148,6 +167,19 @@ def test_last_collect_enqueues_cluster_once(db, opened, redis_url, monkeypatch):
     assert set(run_row(db, run_id)["sources_done"]) == set(sources)
     (cluster,) = asyncio.run(jobs("cluster"))
     assert cluster.data == {"run_id": run_id}
+
+
+def test_a_rerun_collect_after_all_are_done_does_not_queue_cluster_twice(
+        db, opened, redis_url, monkeypatch):
+    monkeypatch.setattr(pipeline, "collect", lambda *a, **k: 0)
+    run_id = start_run(db, AS_OF, "live")
+    for source in pipeline.enabled_sources():
+        asyncio.run(worker.process("collect", {"run_id": run_id, "source": source}))
+
+    asyncio.run(worker.process("collect", {"run_id": run_id, "source": "hn"}))  # a re-run
+
+    (cluster,) = asyncio.run(jobs("cluster"))
+    assert cluster.id == f"cluster-{run_id}"
 
 
 def test_collect_before_the_last_enqueues_nothing(db, opened, redis_url, monkeypatch):
@@ -322,6 +354,64 @@ def test_each_job_opens_and_closes_its_own_connection(db, opened, monkeypatch):
 
     assert len(opened) == 2 and opened[0] is not opened[1]
     assert all(c.closed for c in opened)
+
+
+def test_a_job_exiting_fails_as_runtime_error(db, opened, monkeypatch):
+    def missing(*a):
+        raise SystemExit("Missing environment variables: AUTHOR_SALT. See .env.example.")
+    monkeypatch.setitem(pipeline.STAGE_FNS, "cluster", missing)
+    run_id = start_run(db, AS_OF, "live")
+
+    with pytest.raises(RuntimeError, match="AUTHOR_SALT"):
+        worker.run_stage("cluster", {"run_id": run_id})
+
+
+def test_a_button_job_without_a_slack_token_fails_as_runtime_error(db, opened):
+    job = {"kind": "brief", **_send(db)}
+
+    with pytest.raises(RuntimeError, match="SLACK_BOT_TOKEN"):
+        worker.run_stage("brief", job)
+
+
+def test_a_job_exiting_fails_alone_and_the_worker_keeps_running(db, opened, redis_url,
+                                                                monkeypatch, tmp_path):
+    """require_env's SystemExit must fail its own job, not stop the worker's event loop."""
+    def missing(*a):
+        raise SystemExit("Missing environment variables: AUTHOR_SALT. See .env.example.")
+    ran = []
+    monkeypatch.setitem(pipeline.STAGE_FNS, "cluster", missing)
+    monkeypatch.setitem(pipeline.STAGE_FNS, "signals", lambda con, run_id, *a: ran.append(run_id))
+    monkeypatch.setattr(worker, "NEXT", {})  # stop after the stage under test
+    monkeypatch.setattr(worker, "HEARTBEAT", tmp_path / "heartbeat")
+    run_id = start_run(db, AS_OF, "live")
+
+    async def scenario():
+        stop = asyncio.Event()
+        main = asyncio.create_task(worker.main(stop))
+        await queues.enqueue("cluster", {"run_id": run_id})
+        deadline = time.monotonic() + 20
+        while not await jobs("cluster", "failed") and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        await queues.enqueue("signals", {"run_id": run_id})
+        while not ran and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        alive = not main.done()
+        stop.set()
+        await main
+        return alive, await jobs("cluster", "failed")
+
+    alive, (failed,) = asyncio.run(scenario())
+
+    assert alive and ran == [run_id]
+    assert "AUTHOR_SALT" in failed.failedReason
+
+
+def test_worker_checks_env_at_start(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setattr(worker, "Worker", lambda *a, **k: pytest.fail("worker started"))
+
+    with pytest.raises(SystemExit, match="ANTHROPIC_API_KEY"):
+        asyncio.run(worker.main(asyncio.Event()))
 
 
 def test_heartbeat_is_touched_after_a_failed_job_and_while_idle(monkeypatch, tmp_path):

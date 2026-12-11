@@ -1,3 +1,4 @@
-# supercronic crontab for the compose `scheduler` service. Times are UTC (the container's
-# zone): 12:00 UTC is 07:00 in Toronto (EST); in summer (EDT) it runs at 08:00 Toronto.
-0 12 * * * radar-scout trigger
+# supercronic crontab for the compose `scheduler` service, in TZ=America/Toronto (set in
+# compose.yaml; the image has tzdata): 07:00 Toronto all year, EST or EDT. `trigger` itself
+# works in UTC days (as_of = yesterday, UTC).
+0 7 * * * radar-scout trigger

@@ -2,8 +2,10 @@
 
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.1. Queue names and job options
 follow core-services (`docs/JOBS.md`, `src/jobs/config.ts`): `<domain>.<action>-queue`,
-`<domain>-<action>` job names, a generated job id, finished and failed jobs kept 7 days, no
-retries except collect (outside APIs fail sometimes). Jobs carry only ids (`run_id`, plus
+`<domain>-<action>` job names, finished and failed jobs kept 7 days, no retries except
+collect (outside APIs fail sometimes). A chain job's id is its stage and run
+(`cluster-<run_id>`, `collect-<source>-<run_id>`), so BullMQ ignores a second add of it while
+the first is kept, and one run's chain can't run twice; button jobs get a generated id. Jobs carry only ids (`run_id`, plus
 `source` for collect and the button's ids for brief jobs); the data lives in the tables.
 Redis is `REDIS_URL` (default redis://localhost:6379).
 """
@@ -15,6 +17,7 @@ from datetime import date
 
 from bullmq import Queue
 
+from radar.common.config import require_env
 from radar.common.db import connect
 from radar.scout.collect import enabled_sources
 from radar.scout.runs import start_run, yesterday
@@ -43,19 +46,31 @@ def connection_opts() -> dict:
     return {"connection": redis_url(), "prefix": PREFIX}
 
 
-def job_opts(stage: str) -> dict:
-    """Job options for `stage`, with a new job id: JOB_OPTS, plus retries for collect."""
-    opts = {**JOB_OPTS, "jobId": uuid.uuid4().hex}
+def job_id(stage: str, data: dict) -> str:
+    """`<stage>-<run_id>` (`collect-<source>-<run_id>`) for chain jobs, a uuid for a button's
+    brief job (`kind` set). BullMQ ids can't contain ':'."""
+    if "kind" in data:
+        return uuid.uuid4().hex
+    if stage == "collect":
+        return f"collect-{data['source']}-{data['run_id']}"
+    return f"{stage}-{data['run_id']}"
+
+
+def job_opts(stage: str, data: dict) -> dict:
+    """Job options for a `stage` job carrying `data`: JOB_OPTS and its id, plus retries for
+    collect."""
+    opts = {**JOB_OPTS, "jobId": job_id(stage, data)}
     if stage == "collect":
         opts.update(COLLECT_OPTS)
     return opts
 
 
 async def enqueue(stage: str, data: dict) -> str:
-    """Add a `stage` job carrying `data` (ids only); return its job id."""
+    """Add a `stage` job carrying `data` (ids only); return its job id. Adding a chain job
+    whose id is still kept (see `job_id`) adds nothing."""
     queue = Queue(QUEUES[stage], connection_opts())
     try:
-        job = await queue.add(JOB_NAMES[stage], data, job_opts(stage))
+        job = await queue.add(JOB_NAMES[stage], data, job_opts(stage, data))
     finally:
         await queue.close()
     log.info("queued %s %s as job %s", stage, data, job.id)
@@ -67,7 +82,9 @@ async def trigger(as_of: date | None = None) -> int:
     enqueue one collect job per enabled source; return the run id.
 
     With no source enabled, clustering is queued at once (as `pipeline.run` would go on).
+    Exits naming AUTHOR_SALT when it is unset, before creating the run: collecting needs it.
     """
+    require_env("AUTHOR_SALT")
     as_of = as_of or yesterday()
     sources = enabled_sources()
     con = connect()

@@ -10,7 +10,7 @@ x-scout: &scout
     # Optional, so `docker compose up -d postgres redis` for the tests works without a .env.
     - path: .env
       required: false
-  environment:
+  environment: &scout-env
     DATABASE_URL: postgresql://radar:radar@postgres:5432/radar  # pragma: allowlist secret
     REDIS_URL: redis://redis:6379
   depends_on:
@@ -50,6 +50,7 @@ services:
   scout-worker:
     <<: *scout
     command: ["radar-scout", "worker"]
+    stop_grace_period: 5m  # let running jobs finish before SIGKILL
     healthcheck:
       test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/heartbeat') > 600)"]
       interval: 60s
@@ -58,13 +59,18 @@ services:
       retries: 3
 
   # The digest buttons (Slack Socket Mode); needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env.
+  # Only with `--profile slack` (or `docker compose up -d scout-slack`).
   scout-slack:
     <<: *scout
+    profiles: ["slack"]
     command: ["radar-scout", "slack"]
 
-  # Starts the daily live run: `radar-scout trigger` at 12:00 UTC (docker/crontab).
+  # Starts the daily live run: `radar-scout trigger` at 07:00 Toronto time (docker/crontab).
   scheduler:
     <<: *scout
+    environment:
+      <<: *scout-env
+      TZ: America/Toronto  # the crontab's zone; the run's as_of stays a UTC day
     command: ["supercronic", "/app/docker/crontab"]
 
 volumes:
