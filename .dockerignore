@@ -1,0 +1,17 @@
+# Never send secrets, local data or tooling state to the build.
+.env
+.env.*
+!.env.example
+data/
+.venv/
+.git/
+.superpowers/
+.claude/
+.github/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+coordination/
+docs/
+tests/

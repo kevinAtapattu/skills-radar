@@ -1,4 +1,25 @@
-# Local services for the scout. Tests use Postgres on port 5440.
+# Local services for the scout. Tests use Postgres on port 5440 and Redis on port 6380.
+# The app services (one image, see Dockerfile) read .env and reach Postgres and Redis by
+# service name: `docker compose up -d --build`, then
+# `docker compose run --rm scout-worker radar-scout init-db` once.
+
+x-scout: &scout
+  build: .
+  image: skills-radar-scout
+  env_file:
+    # Optional, so `docker compose up -d postgres redis` for the tests works without a .env.
+    - path: .env
+      required: false
+  environment: &scout-env
+    DATABASE_URL: postgresql://radar:radar@postgres:5432/radar  # pragma: allowlist secret
+    REDIS_URL: redis://redis:6379
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
 services:
   postgres:
     image: postgres:16
@@ -14,6 +35,43 @@ services:
       test: ["CMD-SHELL", "pg_isready -U radar"]
       interval: 5s
       retries: 10
+
+  # BullMQ queues for the scout workers. Host port 6380: 6379 is often taken by other projects.
+  redis:
+    image: redis:7
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  # Consumes every scout queue. Touches /tmp/heartbeat after each job and every minute.
+  scout-worker:
+    <<: *scout
+    command: ["radar-scout", "worker"]
+    stop_grace_period: 5m  # let running jobs finish before SIGKILL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/heartbeat') > 600)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+  # The digest buttons (Slack Socket Mode); needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN in .env.
+  # Only with `--profile slack` (or `docker compose up -d scout-slack`).
+  scout-slack:
+    <<: *scout
+    profiles: ["slack"]
+    command: ["radar-scout", "slack"]
+
+  # Starts the daily live run: `radar-scout trigger` at 07:00 Toronto time (docker/crontab).
+  scheduler:
+    <<: *scout
+    environment:
+      <<: *scout-env
+      TZ: America/Toronto  # the crontab's zone; the run's as_of stays a UTC day
+    command: ["supercronic", "/app/docker/crontab"]
 
 volumes:
   pgdata:
