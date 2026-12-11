@@ -1,0 +1,90 @@
+"""The scout's BullMQ queues (Redis): names, job options, `enqueue` and the daily `trigger`.
+
+Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.1. Queue names and job options
+follow core-services (`docs/JOBS.md`, `src/jobs/config.ts`): `<domain>.<action>-queue`,
+`<domain>-<action>` job names, a generated job id, finished and failed jobs kept 7 days, no
+retries except collect (outside APIs fail sometimes). Jobs carry only ids (`run_id`, plus
+`source` for collect and the button's ids for brief jobs); the data lives in the tables.
+Redis is `REDIS_URL` (default redis://localhost:6379).
+"""
+import asyncio
+import logging
+import os
+import uuid
+from datetime import date
+
+from bullmq import Queue
+
+from radar.common.db import connect
+from radar.scout.collect import enabled_sources
+from radar.scout.runs import start_run, yesterday
+
+QUEUES = {"collect": "scout.collect-queue", "cluster": "topics.cluster-queue",
+          "signals": "topics.signal-queue", "score": "topics.score-queue",
+          "brief": "briefs.write-queue", "digest": "digests.send-queue"}
+JOB_NAMES = {"collect": "scout-collect", "cluster": "topic-cluster",
+             "signals": "topic-signal", "score": "topic-score",
+             "brief": "brief-write", "digest": "digest-send"}
+_WEEK = 7 * 24 * 60 * 60
+JOB_OPTS = {"removeOnComplete": {"age": _WEEK}, "removeOnFail": {"age": _WEEK}}
+COLLECT_OPTS = {"attempts": 3, "backoff": {"type": "exponential", "delay": 30000}}
+PREFIX = "bull"  # BullMQ's default key prefix; tests use their own
+DEFAULT_REDIS_URL = "redis://localhost:6379"
+
+log = logging.getLogger(__name__)
+
+
+def redis_url() -> str:
+    return os.environ.get("REDIS_URL") or DEFAULT_REDIS_URL
+
+
+def connection_opts() -> dict:
+    """The connection options every Queue and Worker of the scout uses."""
+    return {"connection": redis_url(), "prefix": PREFIX}
+
+
+def job_opts(stage: str) -> dict:
+    """Job options for `stage`, with a new job id: JOB_OPTS, plus retries for collect."""
+    opts = {**JOB_OPTS, "jobId": uuid.uuid4().hex}
+    if stage == "collect":
+        opts.update(COLLECT_OPTS)
+    return opts
+
+
+async def enqueue(stage: str, data: dict) -> str:
+    """Add a `stage` job carrying `data` (ids only); return its job id."""
+    queue = Queue(QUEUES[stage], connection_opts())
+    try:
+        job = await queue.add(JOB_NAMES[stage], data, job_opts(stage))
+    finally:
+        await queue.close()
+    log.info("queued %s %s as job %s", stage, data, job.id)
+    return job.id
+
+
+async def trigger(as_of: date | None = None) -> int:
+    """Create a live run for `as_of` (default: yesterday, UTC, the latest complete day) and
+    enqueue one collect job per enabled source; return the run id.
+
+    With no source enabled, clustering is queued at once (as `pipeline.run` would go on).
+    """
+    as_of = as_of or yesterday()
+    sources = enabled_sources()
+    con = connect()
+    try:
+        run_id = start_run(con, as_of, "live")
+    finally:
+        con.close()
+    for source in sources:
+        await enqueue("collect", {"run_id": run_id, "source": source})
+    if not sources:
+        await enqueue("cluster", {"run_id": run_id})
+    return run_id
+
+
+def enqueue_job(queue: str, job: dict) -> None:
+    """`slack_app`'s `enqueue(queue, job)` on Redis: puts a button's brief or deep-dive job
+    on briefs.write-queue. Synchronous, for Bolt's listener threads."""
+    if queue != QUEUES["brief"]:
+        raise ValueError(f"unknown queue {queue!r}")
+    asyncio.run(enqueue("brief", job))

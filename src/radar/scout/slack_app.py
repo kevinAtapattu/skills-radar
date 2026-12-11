@@ -2,8 +2,10 @@
 
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.8 (approval → deep dive) and §6.10.
 Every click is stored in `decisions`; the latest click on a send sets its `status`. An approve
-queues a deep dive while the topic has none yet; Write brief queues a brief. Until the queues PR adds
-BullMQ, `inline_enqueue` runs those jobs in the listener thread, after the click is acked.
+queues a deep dive while the topic has none yet; Write brief queues a brief. `radar-scout slack`
+puts those jobs on briefs.write-queue (`queues.enqueue_job`) when REDIS_URL is set, where the
+scout worker runs them with `run_job`; otherwise `inline_enqueue` runs them in the listener
+thread, after the click is acked.
 The scout has its own Slack app, so this process never sees the reach bot's clicks.
 """
 import logging
@@ -154,7 +156,7 @@ def build_app(con_factory: Callable, enqueue: Enqueue | None = None, client=None
     return app
 
 
-# --- inline jobs (replaced by briefs.write-queue workers in the queues PR) ---------------------
+# --- brief jobs (run inline here, or by the briefs.write-queue worker) -----------------------
 
 _SCORE_ROW = """
 select t.name, t.topic_type, s.priority, s.n, s.u, s.r, s.t, s.coverage, s.stage, s.labels,

@@ -2,11 +2,13 @@
 the security alerts, briefs and Slack digests.
 
 Spec: docs/superpowers/specs/2026-12-10-scout-design.md §6.1 (pipeline) and §7 (backfill).
-The CLI, the backtest and the tests use this; the queue workers will wrap the same stages.
-Only live runs write briefs (LLM calls) or post to Slack; backtests never do.
+The CLI, the backtest and the tests use `run`; the queue workers (`radar.scout.worker`) call
+the same `STAGE_FNS`, one job per stage. Only live runs write briefs (LLM calls) or post to
+Slack; backtests never do.
 """
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import partial
 
@@ -51,11 +53,17 @@ def _sources(sources: tuple[str, ...] | None) -> tuple[str, ...]:
     return tuple(sources)
 
 
+def _collect_one(con, run_id: int, as_of: date, client: httpx.Client, days: int,
+                 source: str, sources: tuple[str, ...]) -> bool:
+    """Collect `source` and mark it done; True when every one of `sources` is done."""
+    collect(con, run_id, source, as_of, client, days=days)
+    return source_done(con, run_id, source, set(sources))
+
+
 def _collect_all(con, run_id: int, as_of: date, client: httpx.Client, days: int,
                  sources: tuple[str, ...]) -> None:
     for source in sources:
-        collect(con, run_id, source, as_of, client, days=days)
-        source_done(con, run_id, source, set(sources))
+        _collect_one(con, run_id, as_of, client, days, source, sources)
 
 
 def score_with_catalog(con, run_id: int, as_of: date, catalog) -> int:
@@ -108,6 +116,106 @@ def _slack_missing(cfg: dict) -> list[str]:
                       if not channels.get(k)]
 
 
+# --- stages: one function per stage, shared by `run` and the queue workers -----------------
+
+@dataclass
+class Context:
+    """What a run's stages share: settings, clients and, in-process, the security results.
+
+    `cfg` is `load_digest_config()`'s shape. `alerts` and `news` are set by the security
+    stage and handed to the digest, which re-checks them under its lock; a worker's digest
+    job starts with a fresh context, so the digest selects them itself.
+    """
+    mode: str
+    client: httpx.Client
+    cfg: dict
+    sources: tuple[str, ...]
+    cluster_fn: ClusterFn
+    catalog_fn: CatalogFn
+    slack_client: object = None
+    alerts: list | None = None
+    news: list | None = None
+
+    @property
+    def days(self) -> int:
+        """Days to collect: live runs re-fetch the day before too."""
+        return LIVE_DAYS if self.mode == "live" else 1
+
+    @property
+    def missing(self) -> list[str]:
+        return _slack_missing(self.cfg)
+
+    @property
+    def posting(self) -> bool:
+        """Briefs exist to be posted: both need a live run and Slack set up."""
+        return self.mode == "live" and not self.missing
+
+
+def make_context(mode: str, client: httpx.Client, *, cluster_fn: ClusterFn | None = None,
+                 catalog_fn: CatalogFn | None = None, sources: tuple[str, ...] | None = None,
+                 slack_client=None, digest_cfg: dict | None = None) -> Context:
+    """A Context with `run()`'s defaults: every enabled source, LLM clustering through
+    `client`, `catalog_from_env`, `load_digest_config()`."""
+    return Context(mode=mode, client=client,
+                   cfg=digest_cfg if digest_cfg is not None else load_digest_config(),
+                   sources=_sources(sources),
+                   cluster_fn=cluster_fn or default_cluster_fn(client),
+                   catalog_fn=catalog_fn or catalog_from_env, slack_client=slack_client)
+
+
+def collect_source(con, run_id: int, as_of: date, ctx: Context, source: str) -> bool:
+    """Collect one source (a collect job); True when it was the run's last one."""
+    return _collect_one(con, run_id, as_of, ctx.client, ctx.days, source, ctx.sources)
+
+
+def stage_collect(con, run_id: int, as_of: date, ctx: Context) -> None:
+    for source in ctx.sources:
+        collect_source(con, run_id, as_of, ctx, source)
+
+
+def stage_cluster(con, run_id: int, as_of: date, ctx: Context) -> None:
+    ctx.cluster_fn(con, run_id, as_of)
+
+
+def stage_signals(con, run_id: int, as_of: date, ctx: Context) -> None:
+    compute_signals(con, run_id, as_of)
+
+
+def stage_score(con, run_id: int, as_of: date, ctx: Context) -> None:
+    score_with_catalog(con, run_id, as_of, ctx.catalog_fn(ctx.client))
+
+
+def stage_security(con, run_id: int, as_of: date, ctx: Context) -> None:
+    """Select the day's advisories and "in the news" topics (reads only) into `ctx`."""
+    ctx.alerts = select_alerts(con, run_id, as_of, ctx.cfg["ghsa"])
+    ctx.news = security_news(con, run_id, as_of, ctx.cfg["ghsa"], alerts=ctx.alerts)
+    con.commit()
+    log.info("security: %d alerts, %d news topics for %s", len(ctx.alerts), len(ctx.news),
+             as_of)
+
+
+def stage_brief(con, run_id: int, as_of: date, ctx: Context) -> None:
+    if ctx.posting:
+        write_briefs(con, run_id, as_of, ctx.cfg)
+
+
+def stage_digest(con, run_id: int, as_of: date, ctx: Context) -> None:
+    if ctx.posting:
+        send_digests(con, run_id, as_of, ctx.slack_client or slack.web_client(), ctx.cfg,
+                     alerts=ctx.alerts, news=ctx.news)
+
+
+def note_not_posting(ctx: Context, as_of: date) -> None:
+    """Log one info line when a live run can't post (no briefs, no digest)."""
+    if ctx.mode == "live" and ctx.missing:
+        log.info("briefs and digest not sent for %s: %s not set", as_of, ", ".join(ctx.missing))
+
+
+STAGE_FNS = {"collect": stage_collect, "cluster": stage_cluster, "signals": stage_signals,
+             "score": stage_score, "security": stage_security, "brief": stage_brief,
+             "digest": stage_digest}
+
+
 def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None,
         cluster_fn: ClusterFn | None = None, stages: tuple = STAGES,
         sources: tuple[str, ...] | None = None,
@@ -128,38 +236,17 @@ def run(con, as_of: date, mode: str = "live", client: httpx.Client | None = None
     `slack_client` (default `web_client()`). `digest_cfg` defaults to `load_digest_config()`.
     """
     sources = _sources(sources)
-    cfg = digest_cfg if digest_cfg is not None else load_digest_config()
     own_client = client is None
     client = client or make_client()
-    cluster_fn = cluster_fn or default_cluster_fn(client)
     try:
+        ctx = make_context(mode, client, cluster_fn=cluster_fn, catalog_fn=catalog_fn,
+                           sources=sources, slack_client=slack_client, digest_cfg=digest_cfg)
         run_id = start_run(con, as_of, mode)
-        if "collect" in stages:
-            _collect_all(con, run_id, as_of, client, LIVE_DAYS if mode == "live" else 1,
-                         sources)
-        if "cluster" in stages:
-            cluster_fn(con, run_id, as_of)
-        if "signals" in stages:
-            compute_signals(con, run_id, as_of)
-        if "score" in stages:
-            score_with_catalog(con, run_id, as_of, (catalog_fn or catalog_from_env)(client))
-        alerts = news = None
-        if "security" in stages:
-            alerts = select_alerts(con, run_id, as_of, cfg["ghsa"])
-            news = security_news(con, run_id, as_of, cfg["ghsa"], alerts=alerts)
-            con.commit()
-            log.info("security: %d alerts, %d news topics for %s", len(alerts), len(news), as_of)
-        # Briefs exist to be posted: both stages need a live run and Slack set up.
-        missing = _slack_missing(cfg)
-        posting = mode == "live" and not missing
-        if mode == "live" and missing and {"brief", "digest"} & set(stages):
-            log.info("briefs and digest not sent for %s: %s not set", as_of,
-                     ", ".join(missing))
-        if "brief" in stages and posting:
-            write_briefs(con, run_id, as_of, cfg)
-        if "digest" in stages and posting:
-            send_digests(con, run_id, as_of, slack_client or slack.web_client(), cfg,
-                         alerts=alerts, news=news)
+        for stage in STAGES:
+            if stage == "brief" and {"brief", "digest"} & set(stages):
+                note_not_posting(ctx, as_of)
+            if stage in stages:
+                STAGE_FNS[stage](con, run_id, as_of, ctx)
         finish_run(con, run_id)
     finally:
         if own_client:

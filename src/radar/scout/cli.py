@@ -6,26 +6,29 @@
     radar-scout backtest --from YYYY-MM-DD --to YYYY-MM-DD [--schema S] [--llm]
     radar-scout backtest --all [--windows NAME[,NAME]] [--llm]
     radar-scout slack
+    radar-scout trigger [--as-of YYYY-MM-DD]
+    radar-scout worker
 
 Needs DATABASE_URL (and AUTHOR_SALT to collect). Dates are UTC days. `run` posts the digests
 when SLACK_BOT_TOKEN and the channels in config/sources.yaml are set; `slack` listens for the
-digest buttons in Socket Mode and needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN.
+digest buttons in Socket Mode and needs SLACK_BOT_TOKEN and SLACK_APP_TOKEN. `trigger` starts a
+live run on the BullMQ queues and `worker` consumes them (REDIS_URL, default
+redis://localhost:6379); with REDIS_URL set, `slack` queues brief jobs instead of running them.
 """
 import argparse
+import asyncio
+import logging
+import os
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 from radar.common.config import require_env
 from radar.common.db import connect, migrate
-from radar.scout import backtest, pipeline
+from radar.scout import backtest, pipeline, queues, worker
+from radar.scout.runs import yesterday
 from radar.scout.slack_app import build_app
-
-
-def yesterday() -> date:
-    """Yesterday in UTC: the latest day that is complete, so the default `as_of`."""
-    return datetime.now(UTC).date() - timedelta(days=1)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -51,6 +54,10 @@ def _parser() -> argparse.ArgumentParser:
     bt.add_argument("--llm", action="store_true",
                     help="cluster with the LLM instead of backtest/topics.yaml keywords")
     sub.add_parser("slack", help="handle the digest buttons (Slack Socket Mode; runs until ^C)")
+    tr = sub.add_parser("trigger", help="start a live run on the queues (the daily schedule)")
+    tr.add_argument("--as-of", type=date.fromisoformat, default=None,
+                    help="the day to treat as today (default: yesterday, UTC)")
+    sub.add_parser("worker", help="consume the scout queues (runs until stopped)")
     return p
 
 
@@ -80,9 +87,21 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "backtest":
         _backtest(args, parser)
         return
+    if args.command in ("trigger", "worker"):
+        logging.basicConfig(level=logging.INFO, stream=sys.stdout,
+                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.command == "trigger":
+        print(f"run {asyncio.run(queues.trigger(args.as_of))} triggered")
+        return
+    if args.command == "worker":
+        asyncio.run(worker.main())
+        return
     if args.command == "slack":
         env = require_env("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN")
-        SocketModeHandler(build_app(connect), env["SLACK_APP_TOKEN"]).start()
+        # With Redis, button jobs go to briefs.write-queue; without, they run in the listener.
+        app = (build_app(connect, queues.enqueue_job) if os.environ.get("REDIS_URL")
+               else build_app(connect))
+        SocketModeHandler(app, env["SLACK_APP_TOKEN"]).start()
         return
     con = connect()
     try:

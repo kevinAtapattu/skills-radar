@@ -1,5 +1,10 @@
 """Run bookkeeping in the `runs` table. Each call commits, so parallel workers see it."""
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+
+
+def yesterday() -> date:
+    """Yesterday in UTC: the latest day that is complete, so the default `as_of`."""
+    return datetime.now(UTC).date() - timedelta(days=1)
 
 
 def start_run(con, as_of: date, mode: str) -> int:
